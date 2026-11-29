@@ -1,3 +1,9 @@
+-- ############################################################################
+-- SUPERSEDED - DO NOT RUN. Replaced by 20261129230100_platform_roles_catalogue.sql,
+-- which ties admin_users.role to the role catalogue instead of a three-value CHECK.
+-- Kept in the repository only as a record. It was never applied to the live database.
+-- ############################################################################
+
 -- ============================================================================
 -- SEC-17 (part 1): make the platform-admin table structurally safe.
 -- Repo: kisan-command-center-nexus (SaaS Admin Portal). NOT APPLIED - review, then

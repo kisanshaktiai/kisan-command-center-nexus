@@ -352,6 +352,20 @@ const handler = async (req: Request): Promise<Response> => {
 };
 
 const ADMIN_ROLES = ['admin', 'platform_admin', 'super_admin'];
+
+// A platform role is valid when the role catalogue (platform_roles) lists it as
+// assignable. If the catalogue cannot be read (for example before its migration
+// is applied) the three built-in roles above are used, exactly as before.
+async function isAssignableAdminRole(supabase: any, role: unknown): Promise<boolean> {
+  if (typeof role !== 'string' || !role) return false;
+  const { data, error } = await supabase
+    .from('platform_roles')
+    .select('role_key, is_assignable')
+    .eq('role_key', role)
+    .maybeSingle();
+  if (error) return ADMIN_ROLES.includes(role);
+  return !!data && data.is_assignable === true;
+}
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
 
@@ -422,7 +436,7 @@ async function handleAdminDirectory(supabase: any, action: string, body: any, ca
 
   if (action === 'admin_set_role') {
     const role = body?.role;
-    if (!ADMIN_ROLES.includes(role)) return json({ error: 'Invalid role' }, 400);
+    if (!(await isAssignableAdminRole(supabase, role))) return json({ error: 'Invalid role' }, 400);
     const lock = await guardLastSuperAdmin(supabase, targetId, { newRole: role });
     if (lock) return withCors(lock, corsHeaders);
     const { data, error } = await supabase.from('admin_users')
@@ -495,10 +509,9 @@ async function sendAdminInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  const validRoles = ['admin', 'platform_admin', 'super_admin'];
-  if (!validRoles.includes(role)) {
+  if (!(await isAssignableAdminRole(supabase, role))) {
     return new Response(JSON.stringify({ 
-      error: 'Invalid role. Must be admin, platform_admin, or super_admin' 
+      error: 'Invalid role. It must be an assignable platform role' 
     }), {
       status: 400,
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -862,7 +875,7 @@ async function acceptInvite(supabase: any, body: any, invitationType: string): P
   if (String(password).length < 8 || String(fullName).trim().length < 2) {
     return json({ error: 'Password must be at least 8 characters and full name is required' }, 400);
   }
-  if (invitationType === 'admin' && !ADMIN_ROLES.includes(invite.role)) {
+  if (invitationType === 'admin' && !(await isAssignableAdminRole(supabase, invite.role))) {
     return json({ error: 'Invite carries an invalid role' }, 400);
   }
 

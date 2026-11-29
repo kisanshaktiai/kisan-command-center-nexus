@@ -44,6 +44,8 @@ import KnowledgeSources from './super-admin/KnowledgeSources';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { ModuleGuard } from '@/components/super-admin/ModuleGuard';
+import { moduleForRoute } from '@/lib/access/platformModules';
 
 const SuperAdmin = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -52,7 +54,8 @@ const SuperAdmin = () => {
 
   // Get current admin user data
   const { data: adminUser, isLoading: isAdminLoading } = useQuery({
-    queryKey: ['current-admin-user'],
+    // The user id is part of the key so a previous admin's row is never reused.
+    queryKey: ['current-admin-user', user?.id ?? null],
     queryFn: async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('No user found');
@@ -89,6 +92,11 @@ const SuperAdmin = () => {
     );
   }
 
+  // Each page is rendered only when the admin's role includes the page's module.
+  const guard = (path: string, element: React.ReactElement) => (
+    <ModuleGuard module={moduleForRoute(path)}>{element}</ModuleGuard>
+  );
+
   // Show admin dashboard when authenticated
   return (
     <div className="min-h-screen bg-gray-50 flex">
@@ -111,43 +119,43 @@ const SuperAdmin = () => {
         <main className="flex-1 p-8">
           <Routes>
             <Route path="/" element={<Navigate to="/super-admin/overview" replace />} />
-            <Route path="/overview" element={<Overview />} />
-            <Route path="/tenant-management" element={<TenantManagement />} />
-            <Route path="/lead-management" element={<LeadManagement />} />
-            <Route path="/tenant-onboarding" element={<TenantOnboarding />} />
-            <Route path="/admin-user-management" element={<AdminUserManagement />} />
-            <Route path="/billing-management" element={<BillingManagement />} />
-            <Route path="/subscription-management" element={<SubscriptionManagement />} />
-            <Route path="/activation-codes" element={<ActivationCodes />} />
-            <Route path="/platform-monitoring" element={<PlatformMonitoring />} />
-            <Route path="/feature-flags" element={<FeatureFlags />} />
-            <Route path="/white-label-config" element={<WhiteLabelConfig />} />
-            <Route path="/white-label-data-fix" element={<WhiteLabelDataFix />} />
-            <Route path="/master-themes" element={<MasterThemes />} />
-            <Route path="/tenant-themes" element={<TenantThemes />} />
-            <Route path="/master-companies" element={<MasterCompanies />} />
-            <Route path="/master-products" element={<MasterProducts />} />
-            <Route path="/product-categories" element={<ProductCategories />} />
-            <Route path="/ndvi-data-status" element={<NdviDataStatus />} />
-            <Route path="/ai-costs" element={<AiCostDashboard />} />
-            <Route path="/ai-control/routing" element={<AiFeatureRouting />} />
-            <Route path="/ai-control/models" element={<AiModels />} />
-            <Route path="/ai-control/history" element={<AiChangeHistory />} />
-            <Route path="/ai-control/keys" element={<AiApiKeys />} />
-            <Route path="/backups" element={<BackupStatus />} />
-            <Route path="/governance/reports" element={<GovernanceReports />} />
-            <Route path="/governance/rules" element={<RulesConsole />} />
-            <Route path="/governance/review/:ruleUuid" element={<RuleReview />} />
-            <Route path="/governance/hypotheses" element={<HypothesisConsole />} />
-            <Route path="/governance/observations" element={<ObservationConsole />} />
-            <Route path="/governance/safety" element={<SafetyConsole />} />
-            <Route path="/governance/simulate" element={<SimulationSandbox />} />
-            <Route path="/governance/queue" element={<ApprovalQueue />} />
-            <Route path="/governance/rules/new" element={<AIRuleBuilder />} />
-            <Route path="/governance/prompts" element={<AIPromptTemplates />} />
-            <Route path="/governance/narration" element={<NarrationValidation />} />
-            <Route path="/governance/hardening" element={<HardeningConsole />} />
-            <Route path="/governance/knowledge" element={<KnowledgeSources />} />
+            <Route path="/overview" element={guard("/overview", <Overview />)} />
+            <Route path="/tenant-management" element={guard("/tenant-management", <TenantManagement />)} />
+            <Route path="/lead-management" element={guard("/lead-management", <LeadManagement />)} />
+            <Route path="/tenant-onboarding" element={guard("/tenant-onboarding", <TenantOnboarding />)} />
+            <Route path="/admin-user-management" element={guard("/admin-user-management", <AdminUserManagement />)} />
+            <Route path="/billing-management" element={guard("/billing-management", <BillingManagement />)} />
+            <Route path="/subscription-management" element={guard("/subscription-management", <SubscriptionManagement />)} />
+            <Route path="/activation-codes" element={guard("/activation-codes", <ActivationCodes />)} />
+            <Route path="/platform-monitoring" element={guard("/platform-monitoring", <PlatformMonitoring />)} />
+            <Route path="/feature-flags" element={guard("/feature-flags", <FeatureFlags />)} />
+            <Route path="/white-label-config" element={guard("/white-label-config", <WhiteLabelConfig />)} />
+            <Route path="/white-label-data-fix" element={guard("/white-label-data-fix", <WhiteLabelDataFix />)} />
+            <Route path="/master-themes" element={guard("/master-themes", <MasterThemes />)} />
+            <Route path="/tenant-themes" element={guard("/tenant-themes", <TenantThemes />)} />
+            <Route path="/master-companies" element={guard("/master-companies", <MasterCompanies />)} />
+            <Route path="/master-products" element={guard("/master-products", <MasterProducts />)} />
+            <Route path="/product-categories" element={guard("/product-categories", <ProductCategories />)} />
+            <Route path="/ndvi-data-status" element={guard("/ndvi-data-status", <NdviDataStatus />)} />
+            <Route path="/ai-costs" element={guard("/ai-costs", <AiCostDashboard />)} />
+            <Route path="/ai-control/routing" element={guard("/ai-control/routing", <AiFeatureRouting />)} />
+            <Route path="/ai-control/models" element={guard("/ai-control/models", <AiModels />)} />
+            <Route path="/ai-control/history" element={guard("/ai-control/history", <AiChangeHistory />)} />
+            <Route path="/ai-control/keys" element={guard("/ai-control/keys", <AiApiKeys />)} />
+            <Route path="/backups" element={guard("/backups", <BackupStatus />)} />
+            <Route path="/governance/reports" element={guard("/governance/reports", <GovernanceReports />)} />
+            <Route path="/governance/rules" element={guard("/governance/rules", <RulesConsole />)} />
+            <Route path="/governance/review/:ruleUuid" element={guard("/governance/review/:ruleUuid", <RuleReview />)} />
+            <Route path="/governance/hypotheses" element={guard("/governance/hypotheses", <HypothesisConsole />)} />
+            <Route path="/governance/observations" element={guard("/governance/observations", <ObservationConsole />)} />
+            <Route path="/governance/safety" element={guard("/governance/safety", <SafetyConsole />)} />
+            <Route path="/governance/simulate" element={guard("/governance/simulate", <SimulationSandbox />)} />
+            <Route path="/governance/queue" element={guard("/governance/queue", <ApprovalQueue />)} />
+            <Route path="/governance/rules/new" element={guard("/governance/rules/new", <AIRuleBuilder />)} />
+            <Route path="/governance/prompts" element={guard("/governance/prompts", <AIPromptTemplates />)} />
+            <Route path="/governance/narration" element={guard("/governance/narration", <NarrationValidation />)} />
+            <Route path="/governance/hardening" element={guard("/governance/hardening", <HardeningConsole />)} />
+            <Route path="/governance/knowledge" element={guard("/governance/knowledge", <KnowledgeSources />)} />
           </Routes>
         </main>
       </div>

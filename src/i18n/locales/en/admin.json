@@ -488,5 +488,30 @@
     "excellent": "Excellent",
     "good": "Good",
     "critical": "Critical"
+  },
+  "access": {
+    "checking": "Checking your access…",
+    "deniedTitle": "You do not have access to this page",
+    "deniedDescription": "Your role does not include this part of the portal. Ask the platform owner if you need it.",
+    "deniedModule": "Module: {{module}}",
+    "notAssignableYet": "Not assignable yet",
+    "rightsTitle": "What each role can open",
+    "rightsDescription": "Roles and their modules are stored in the database. The portal shows a role only its modules; the database and the server functions enforce access on their side.",
+    "serverNote": "Server actions (creating tenants, payments, invitations, role changes, e-mail) are performed by the Owner only. You cannot change your own role or access, the last active owner cannot be demoted or revoked, invitations are single-use and expire in 24 hours, and every change is recorded.",
+    "module": "Module",
+    "modules": {
+      "overview": "Overview",
+      "tenants": "Tenants and onboarding",
+      "leads": "Leads",
+      "admin_users": "Admin users",
+      "monitoring": "Monitoring and backups",
+      "ai_control": "AI control",
+      "knowledge": "AI knowledge base",
+      "governance": "Rules and governance",
+      "master_data": "Master data",
+      "satellite": "Satellite / NDVI operations",
+      "billing": "Billing and revenue",
+      "configuration": "Configuration and white label"
+    }
   }
 }

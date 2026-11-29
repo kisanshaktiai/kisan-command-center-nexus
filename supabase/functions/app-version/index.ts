@@ -5,6 +5,12 @@
  * 
  * Returns current active version with caching headers for performance.
  * Safe for public access - no secrets exposed.
+ *
+ * SHARED FUNCTION: the slug "app-version" is deployed from this repository
+ * (SaaS Admin Portal) on every push, and the Farmer App calls it as
+ * GET /app-version?app_key=farmer_app and reads version, build_hash and
+ * force_update. The response is therefore a superset of both contracts, and
+ * app_key defaults to farmer_app as in the Farmer App's own copy.
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.51.0';
@@ -12,7 +18,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.51.0';
 // CORS headers for cross-origin access
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-tenant-id, x-farmer-id, x-session-token, x-client-domain, if-none-match, origin, cache-control, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
 };
 
 // Response type for the version API
@@ -24,6 +31,11 @@ interface AppVersionResponse {
   update_policy: 'OPTIONAL' | 'RECOMMENDED' | 'FORCED';
   min_supported_version: string | null;
   release_notes?: string | null;
+  // Fields the Farmer App reads
+  force_update: boolean;
+  features_added?: unknown;
+  bugs_fixed?: unknown;
+  breaking_changes?: unknown;
 }
 
 Deno.serve(async (req) => {
@@ -46,7 +58,7 @@ Deno.serve(async (req) => {
   try {
     // Parse query parameters
     const url = new URL(req.url);
-    const appKey = url.searchParams.get('app_key');
+    const appKey = url.searchParams.get('app_key') || 'farmer_app';
 
     // Validate app_key parameter
     if (!appKey) {
@@ -73,9 +85,11 @@ Deno.serve(async (req) => {
     // Fetch current active version for the given app_key
     const { data, error } = await supabase
       .from('app_versions')
-      .select('app_key, version, build_hash, deployed_at, update_policy, min_supported_version, release_notes')
+      .select('app_key, version, build_hash, deployed_at, update_policy, min_supported_version, release_notes, force_update, features_added, bugs_fixed, breaking_changes')
       .eq('app_key', appKey)
       .eq('is_current', true)
+      .order('deployed_at', { ascending: false, nullsFirst: false })
+      .limit(1)
       .single();
 
     if (error) {
@@ -107,6 +121,11 @@ Deno.serve(async (req) => {
       update_policy: (data.update_policy as 'OPTIONAL' | 'RECOMMENDED' | 'FORCED') || 'OPTIONAL',
       min_supported_version: data.min_supported_version,
       release_notes: data.release_notes,
+      // A forced update is signalled by either column, so both clients agree.
+      force_update: data.force_update === true || data.update_policy === 'FORCED',
+      features_added: data.features_added,
+      bugs_fixed: data.bugs_fixed,
+      breaking_changes: data.breaking_changes,
     };
 
     // Generate ETag based on version and build hash for caching
