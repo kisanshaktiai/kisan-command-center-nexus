@@ -65,8 +65,7 @@ Response format (return ONLY this, nothing else):
           },
           { role: 'user', content: prompt }
         ],
-        max_tokens: 500,
-        temperature: 0.8,
+        max_completion_tokens: 500,
       }),
     });
 
