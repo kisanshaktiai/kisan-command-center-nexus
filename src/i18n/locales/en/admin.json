@@ -477,5 +477,16 @@
       "invalid_valid_until": "The validity date must be in the future and within 5 years.",
       "licence_locked": "Only the platform admin can change licences."
     }
+  },
+  "systemResources": {
+    "title": "System Resources",
+    "cpu": "CPU",
+    "memory": "Memory",
+    "disk": "Disk",
+    "storage": "Storage",
+    "noData": "No data",
+    "excellent": "Excellent",
+    "good": "Good",
+    "critical": "Critical"
   }
 }

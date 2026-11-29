@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.51.0";
 import { Resend } from "https://esm.sh/resend@2.0.0";
+import { requireSuperAdmin, withCors } from "../_shared/requireSuperAdmin.ts";
 
 const resendApiKey = Deno.env.get("RESEND_API_KEY");
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -22,6 +23,17 @@ interface AuthEmailRequest {
 const handler = async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
+  }
+
+  // Security (SEC-02): this function sends platform-branded e-mail to any address
+  // with links taken from the request. It is called server-side only (by the
+  // user-invitations function, with the service-role key), so every other caller
+  // is refused. requireSuperAdmin accepts the service-role key or a super admin.
+  try {
+    await requireSuperAdmin(req);
+  } catch (e) {
+    if (e instanceof Response) return withCors(e, corsHeaders);
+    throw e;
   }
 
   try {
@@ -128,20 +140,32 @@ const handler = async (req: Request): Promise<Response> => {
       app_url: redirectTo || supabaseUrl
     };
 
+    // Variable values come from the request, so they are HTML-escaped before they
+    // go into the HTML template (no markup can be injected into the mail body).
+    const escapeHtml = (value: string): string =>
+      String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     // Render template
-    const renderTemplate = (templateStr: string): string => {
+    const renderTemplate = (templateStr: string, escape = false): string => {
       let result = templateStr;
       Object.entries(variables).forEach(([key, value]) => {
+        const safeValue = escape ? escapeHtml(value) : value;
         const regex1 = new RegExp(`\\{\\{${key}\\}\\}`, 'g');
         const regex2 = new RegExp(`\\{${key}\\}`, 'g');
-        result = result.replace(regex1, value);
-        result = result.replace(regex2, value);
+        // A replacer function is used so "$" in a value is never read as a pattern.
+        result = result.replace(regex1, () => safeValue);
+        result = result.replace(regex2, () => safeValue);
       });
       return result;
     };
 
     const subject = renderTemplate(template.subject_template);
-    const htmlContent = renderTemplate(template.html_template);
+    const htmlContent = renderTemplate(template.html_template, true);
     const textContent = template.text_template ? renderTemplate(template.text_template) : undefined;
 
     // Log email sending attempt

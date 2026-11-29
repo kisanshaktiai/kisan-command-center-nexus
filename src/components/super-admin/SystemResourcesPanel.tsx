@@ -2,16 +2,18 @@ import React from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Cpu, HardDrive, MemoryStick, Server } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useTranslation } from 'react-i18next';
 import { useRealTimeSystemMetrics } from '@/hooks/useRealTimeSystemMetrics';
 
 interface ResourceIndicatorProps {
   label: string;
-  value: number;
+  value: number | null;
+  noDataLabel: string;
   icon: React.FC<{ className?: string }>;
   color: 'green' | 'yellow' | 'red';
 }
 
-const ResourceIndicator: React.FC<ResourceIndicatorProps> = ({ label, value, icon: Icon, color }) => {
+const ResourceIndicator: React.FC<ResourceIndicatorProps> = ({ label, value, icon: Icon, color, noDataLabel }) => {
   const colorClasses = {
     green: 'text-emerald-500 bg-emerald-500',
     yellow: 'text-amber-500 bg-amber-500',
@@ -23,6 +25,21 @@ const ResourceIndicator: React.FC<ResourceIndicatorProps> = ({ label, value, ico
     if (val < 80) return 'yellow';
     return 'red';
   };
+
+  // No stored value: show that plainly instead of a number.
+  if (value === null || !Number.isFinite(Number(value))) {
+    return (
+      <div className="flex items-center gap-3 py-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 shrink">
+          <Icon className="w-4 h-4 shrink-0 text-muted-foreground" />
+          <span className="text-sm font-medium text-slate-700 dark:text-slate-300 truncate">{label}</span>
+        </div>
+        <div className="flex items-center gap-2 flex-1 min-w-0 justify-end">
+          <span className="text-sm text-muted-foreground shrink-0">{noDataLabel}</span>
+        </div>
+      </div>
+    );
+  }
 
   const actualColor = getColor(value);
 
@@ -50,6 +67,7 @@ const ResourceIndicator: React.FC<ResourceIndicatorProps> = ({ label, value, ico
 };
 
 export const SystemResourcesPanel: React.FC = () => {
+  const { t } = useTranslation('admin');
   const { 
     currentCpuUsage, 
     currentMemoryUsage, 
@@ -58,12 +76,26 @@ export const SystemResourcesPanel: React.FC = () => {
     currentStorageTotal
   } = useRealTimeSystemMetrics();
 
-  const storagePercentage = Math.round((currentStorageUsed / currentStorageTotal) * 100);
+  const noDataLabel = t('systemResources.noData');
 
-  // Calculate overall health score
-  const avgUsage = (currentCpuUsage + currentMemoryUsage + currentDiskUsage + storagePercentage) / 4;
-  const healthStatus = avgUsage < 60 ? 'Excellent' : avgUsage < 80 ? 'Good' : 'Critical';
-  const healthColor = avgUsage < 60 ? 'text-emerald-500' : avgUsage < 80 ? 'text-amber-500' : 'text-red-500';
+  const storagePercentage =
+    currentStorageUsed !== null && currentStorageTotal !== null && currentStorageTotal > 0
+      ? Math.round((currentStorageUsed / currentStorageTotal) * 100)
+      : null;
+
+  // Overall figure is the average of the metrics that actually have a stored value.
+  const availableValues = [currentCpuUsage, currentMemoryUsage, currentDiskUsage, storagePercentage]
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const hasAnyValue = availableValues.length > 0;
+  const avgUsage = hasAnyValue
+    ? availableValues.reduce((sum, v) => sum + v, 0) / availableValues.length
+    : 0;
+  const healthStatus = !hasAnyValue
+    ? noDataLabel
+    : avgUsage < 60 ? t('systemResources.excellent') : avgUsage < 80 ? t('systemResources.good') : t('systemResources.critical');
+  const healthColor = !hasAnyValue
+    ? 'text-muted-foreground'
+    : avgUsage < 60 ? 'text-emerald-500' : avgUsage < 80 ? 'text-amber-500' : 'text-red-500';
 
   return (
     <Card className={cn(
@@ -75,7 +107,7 @@ export const SystemResourcesPanel: React.FC = () => {
         <div className="flex items-center justify-between gap-2 min-w-0">
           <CardTitle className="text-lg font-semibold flex items-center gap-2 min-w-0">
             <Server className="w-5 h-5 shrink-0 text-slate-600 dark:text-slate-400" />
-            <span className="truncate">System Resources</span>
+            <span className="truncate">{t('systemResources.title')}</span>
           </CardTitle>
           <span className={cn("text-sm font-semibold shrink-0", healthColor)}>
             {healthStatus}
@@ -84,25 +116,29 @@ export const SystemResourcesPanel: React.FC = () => {
       </CardHeader>
       <CardContent className="space-y-3">
         <ResourceIndicator
-          label="CPU"
+          label={t('systemResources.cpu')}
+          noDataLabel={noDataLabel}
           value={currentCpuUsage}
           icon={Cpu}
           color="green"
         />
         <ResourceIndicator
-          label="Memory"
+          label={t('systemResources.memory')}
+          noDataLabel={noDataLabel}
           value={currentMemoryUsage}
           icon={MemoryStick}
           color="yellow"
         />
         <ResourceIndicator
-          label="Disk"
+          label={t('systemResources.disk')}
+          noDataLabel={noDataLabel}
           value={currentDiskUsage}
           icon={HardDrive}
           color="green"
         />
         <ResourceIndicator
-          label="Storage"
+          label={t('systemResources.storage')}
+          noDataLabel={noDataLabel}
           value={storagePercentage}
           icon={Server}
           color="green"
@@ -129,7 +165,7 @@ export const SystemResourcesPanel: React.FC = () => {
                   stroke="currentColor"
                   strokeWidth="8"
                   fill="none"
-                  strokeDasharray={`${(100 - avgUsage) * 2.26} 226`}
+                  strokeDasharray={`${hasAnyValue ? (100 - avgUsage) * 2.26 : 0} 226`}
                   className={cn(
                     "transition-all duration-1000",
                     avgUsage < 60 ? "text-emerald-500" : 
@@ -139,7 +175,7 @@ export const SystemResourcesPanel: React.FC = () => {
               </svg>
               <div className="absolute inset-0 flex items-center justify-center">
                 <span className="text-2xl font-bold text-slate-700 dark:text-slate-300">
-                  {Math.round(100 - avgUsage)}%
+                  {hasAnyValue ? `${Math.round(100 - avgUsage)}%` : '—'}
                 </span>
               </div>
             </div>

@@ -234,7 +234,11 @@ serve(async (req) => {
     console.log(`[${requestId}] Tenant created successfully: ${tenant.id}`);
 
     // Step 2: Create admin user account
-    const randomPassword = Math.random().toString(36).slice(-12) + '!A1';
+    // The password is never shown, logged or sent to anyone: the owner sets their
+    // own password through the e-mailed link in Step 4. It only has to be
+    // unguessable, so it comes from the cryptographic random source.
+    const randomPassword =
+      Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('') + '!A1a';
     const { data: adminUserData, error: adminUserError } = await supabase.auth.admin.createUser({
       email: requestBody.owner_email.trim(),
       password: randomPassword,
@@ -312,10 +316,45 @@ serve(async (req) => {
 
     console.log(`[${requestId}] User-tenant relationship created successfully: ${relationship.id}`);
 
-    // Step 4: Send welcome email (optional - placeholder for future implementation)
+    // Step 4: E-mail the tenant owner a set-password link.
+    // The link is a Supabase recovery link (same redirect the Tenant Portal's own
+    // "forgot password" uses), sent with the existing tenant_admin_invite template
+    // through the existing send-auth-email function. emailSent reports the real result.
     let emailSent = false;
     try {
-      // TODO: Implement email sending logic here
+      const setPasswordRedirect =
+        Deno.env.get('TENANT_RESET_PASSWORD_URL') || 'https://auth.kisanshaktiai.in/reset-password?target=partner';
+
+      const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
+        type: 'recovery',
+        email: requestBody.owner_email.trim(),
+        options: { redirectTo: setPasswordRedirect }
+      });
+
+      const actionLink = linkData?.properties?.action_link;
+      if (linkError || !actionLink) {
+        throw new Error(linkError?.message || 'Could not generate set-password link');
+      }
+
+      const { data: emailResult, error: emailError } = await supabase.functions.invoke('send-auth-email', {
+        body: {
+          type: 'tenant_admin_invite',
+          email: requestBody.owner_email.trim(),
+          tenantId: tenant.id,
+          redirectTo: actionLink,
+          metadata: {
+            invite_url: actionLink,
+            user_name: requestBody.owner_name.trim(),
+            tenant_name: tenant.name,
+            organization_name: tenant.name,
+            role: 'tenant_admin'
+          }
+        }
+      });
+
+      if (emailError || emailResult?.success === false) {
+        throw new Error(emailError?.message || emailResult?.error || 'send-auth-email failed');
+      }
       emailSent = true;
     } catch (emailError) {
       console.warn(`[${requestId}] Email sending failed:`, emailError);

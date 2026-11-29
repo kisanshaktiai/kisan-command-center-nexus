@@ -240,14 +240,14 @@ const handleAdminUserCreation = async (body: any, req: Request): Promise<Respons
           );
         }
 
-        // Check if bootstrap is already complete
-        const { data: systemConfig } = await supabaseClient
-          .from('system_config')
-          .select('bootstrap_completed')
-          .eq('id', 1)
-          .single();
+        // Security (SEC-03): ask the database whether a first-admin bootstrap is
+        // still required (no active super_admin AND the bootstrap flag not set).
+        // The earlier check read a column that does not exist and never blocked.
+        // Any error, or any answer other than true, closes this route.
+        const { data: bootstrapRequired, error: bootstrapCheckError } =
+          await supabaseClient.rpc('is_bootstrap_required');
 
-        if (systemConfig?.bootstrap_completed) {
+        if (bootstrapCheckError || bootstrapRequired !== true) {
           return new Response(
             JSON.stringify({ success: false, error: 'System already bootstrapped' }),
             { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -270,11 +270,13 @@ const handleAdminUserCreation = async (body: any, req: Request): Promise<Respons
         const { error: adminError } = await supabaseClient
           .from('admin_users')
           .insert({
-            user_id: authData.user.id,
+            // admin_users.id is the auth user id (every admin check compares
+            // admin_users.id with auth.uid()); the table has no user_id or
+            // permissions column.
+            id: authData.user.id,
             email: email.trim().toLowerCase(),
             full_name: fullName.trim(),
             role: 'super_admin',
-            permissions: ['*'],
             is_active: true
           });
 
@@ -284,10 +286,14 @@ const handleAdminUserCreation = async (body: any, req: Request): Promise<Respons
         }
 
         // Mark bootstrap as complete
+        // system_config is a key/value table: the flag is the row whose
+        // config_key is 'bootstrap_completed'.
         await supabaseClient
           .from('system_config')
-          .update({ bootstrap_completed: true, bootstrap_date: new Date().toISOString() })
-          .eq('id', 1);
+          .upsert(
+            { config_key: 'bootstrap_completed', config_value: true, updated_at: new Date().toISOString() },
+            { onConflict: 'config_key' }
+          );
 
         return new Response(
           JSON.stringify({
