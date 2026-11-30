@@ -1,3 +1,4 @@
+import { SecurityUtils } from '@/utils/security';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -1002,7 +1003,7 @@ const RuleReview: React.FC = () => {
                         <Badge variant="outline" className="ml-auto">{ev.evidence_role}</Badge>
                         {src?.url && (
                           <a
-                            href={src.url}
+                            href={SecurityUtils.safeExternalUrl(src.url)}
                             target="_blank"
                             rel="noreferrer"
                             className="text-muted-foreground hover:text-foreground"

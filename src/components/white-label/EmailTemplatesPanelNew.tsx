@@ -135,6 +135,7 @@ export const EmailTemplatesPanelNew: React.FC<EmailTemplatesPanelNewProps> = ({ 
           srcDoc={rendered}
           className="w-full h-[600px]"
           title="Email Preview"
+          sandbox=""
         />
       </div>
     );

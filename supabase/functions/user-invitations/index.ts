@@ -353,6 +353,12 @@ const handler = async (req: Request): Promise<Response> => {
 
 const ADMIN_ROLES = ['admin', 'platform_admin', 'super_admin'];
 
+// Tenant invitations (SEC-13). Roles a tenant invitation may carry: the tenant roles of
+// the user_role type, plus 'tenant_user', which the portal's onboarding step sends today.
+const TENANT_INVITE_ROLES = ['tenant_owner', 'tenant_admin', 'tenant_manager', 'tenant_viewer', 'tenant_user'];
+// Tenant members who may invite for their own tenant.
+const TENANT_INVITER_ROLES = ['tenant_owner', 'tenant_admin'];
+
 // A platform role is valid when the role catalogue (platform_roles) lists it as
 // assignable. If the catalogue cannot be read (for example before its migration
 // is applied) the three built-in roles above are used, exactly as before.
@@ -618,28 +624,13 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  // Comprehensive validation using inlined function (no external call)
-  console.log('[sendUserInvite] Validating invitation for:', email, 'tenant:', tenantId);
-  const validation = await validateInvitation(supabase, {
-    email,
-    tenantId,
-    invitationType: 'user',
-    role
-  });
-
-  if (!validation.isValid) {
-    console.log('[sendUserInvite] Validation failed:', validation.issues);
-    return new Response(JSON.stringify({ 
-      success: false, 
-      error: validation.issues.join('; '),
-      validationDetails: validation
-    }), {
+  // SEC-13: the role must be a tenant role. Platform roles are never granted here.
+  if (!TENANT_INVITE_ROLES.includes(role)) {
+    return new Response(JSON.stringify({ success: false, error: 'Invalid role for a tenant invitation' }), {
       status: 400,
       headers: { 'Content-Type': 'application/json', ...corsHeaders }
     });
   }
-
-  const normalizedEmail = validation.normalizedEmail;
 
   const { data: tenantData, error: tenantError } = await supabase
     .from('tenants')
@@ -654,8 +645,12 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  // Check authorization: either super_admin/platform_admin OR user_tenants record
+  // Check authorization: either super_admin/platform_admin OR the tenant's owner/admin.
+  // SEC-13: this runs BEFORE any lookup of the invited e-mail, so a caller who may not
+  // invite for this tenant learns nothing about the address.
   let isAuthorized = false;
+  let isPlatformAdmin = false;
+  let inviterTenantRole: string | null = null;
   
   // First check if user is a super_admin or platform_admin
   const { data: adminUser, error: adminError } = await supabase
@@ -668,9 +663,10 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
   if (adminUser && ['super_admin', 'platform_admin'].includes(adminUser.role)) {
     console.log('[sendUserInvite] User is authorized as admin:', adminUser.role);
     isAuthorized = true;
+    isPlatformAdmin = true;
   }
   
-  // If not admin, check user_tenants
+  // If not admin, check user_tenants: only the tenant's owner or admin may invite.
   if (!isAuthorized) {
     const { data: userTenant, error: userTenantError } = await supabase
       .from('user_tenants')
@@ -680,9 +676,10 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
       .eq('is_active', true)
       .single();
     
-    if (userTenant) {
+    if (userTenant && TENANT_INVITER_ROLES.includes(userTenant.role)) {
       console.log('[sendUserInvite] User is authorized via user_tenants:', userTenant.role);
       isAuthorized = true;
+      inviterTenantRole = userTenant.role;
     }
   }
 
@@ -693,6 +690,36 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
       headers: { 'Content-Type': 'application/json', ...corsHeaders }
     });
   }
+
+  // Only a platform admin or the tenant owner may invite another owner.
+  if (role === 'tenant_owner' && !isPlatformAdmin && inviterTenantRole !== 'tenant_owner') {
+    return new Response(JSON.stringify({ success: false, error: 'Only the tenant owner can invite an owner' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
+  // Comprehensive validation using inlined function (no external call)
+  console.log('[sendUserInvite] Validating invitation for:', email, 'tenant:', tenantId);
+  const validation = await validateInvitation(supabase, {
+    email,
+    tenantId,
+    invitationType: 'user',
+    role
+  });
+
+  if (!validation.isValid) {
+    console.log('[sendUserInvite] Validation failed:', validation.issues);
+    return new Response(JSON.stringify({ 
+      success: false, 
+      error: validation.issues.join('; ')
+    }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
+  const normalizedEmail = validation.normalizedEmail;
 
   const invitationToken = crypto.randomUUID();
 
@@ -770,7 +797,7 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
   return new Response(JSON.stringify({
     success: true,
     invitation_id: invitation.id,
-    inviteUrl: inviteUrl,
+    // SEC-13: the link (it carries the token) goes only to the invited address by e-mail.
     message: 'Invitation sent successfully'
   }), {
     status: 200,
