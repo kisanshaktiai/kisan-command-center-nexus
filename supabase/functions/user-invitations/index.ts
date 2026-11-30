@@ -559,7 +559,8 @@ async function sendAdminInvite(supabase: any, body: any): Promise<Response> {
   }
 
   const siteUrl = adminSiteUrl();
-  const inviteUrl = `${siteUrl}/register?invite=${inviteToken}`;
+  // The admin portal serves the invitation page at /admin-invite/:token (src/App.tsx).
+  const inviteUrl = `${siteUrl}/admin-invite/${inviteToken}`;
 
   // Call send-auth-email function instead of using Resend directly
   const { data: emailResult, error: emailError } = await supabase.functions.invoke('send-auth-email', {
