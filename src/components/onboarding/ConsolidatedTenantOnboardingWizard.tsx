@@ -168,7 +168,7 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
     
     if (!stepName) {
       console.warn('⚠️ Empty step name provided');
-      return CompanyProfileStep;
+      return undefined;
     }
 
     // Try exact match first
@@ -229,10 +229,13 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
       return ReviewGoLiveStep;
     }
 
-    console.warn('❌ No component found for step:', stepName, '- Using fallback CompanyProfileStep');
+    // A step with no screen is shown as such (the "Component Not Found" panel below).
+    // It is never shown as the Company Profile form: saving that form under another
+    // step's name marked feature_selection / data_import as completed with company data.
+    console.warn('❌ No component found for step:', stepName);
     console.log('📋 Available component keys:', Object.keys(STEP_COMPONENTS).slice(0, 10), '...');
     
-    return CompanyProfileStep;
+    return undefined;
   }, []);
 
   const transformedSteps = useMemo(() => {
@@ -605,6 +608,9 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
                       <h3 className="text-lg font-medium mb-2">Component Not Found</h3>
                       <p className="text-sm text-muted-foreground mb-4">
                         No component found for step: {currentStep?.title || 'Unknown'}
+                      </p>
+                      <p className="text-sm text-muted-foreground mb-4">
+                        This workflow was created with an older step list. Use Restart on the Tenant Onboarding page to move this tenant to the current steps; the old workflow is kept.
                       </p>
                       <div className="space-y-2 text-xs text-muted-foreground">
                         <p>Step details:</p>

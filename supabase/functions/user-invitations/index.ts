@@ -353,9 +353,9 @@ const handler = async (req: Request): Promise<Response> => {
 
 const ADMIN_ROLES = ['admin', 'platform_admin', 'super_admin'];
 
-// Tenant invitations (SEC-13). Roles a tenant invitation may carry: the tenant roles of
-// the user_role type, plus 'tenant_user', which the portal's onboarding step sends today.
-const TENANT_INVITE_ROLES = ['tenant_owner', 'tenant_admin', 'tenant_manager', 'tenant_viewer', 'tenant_user'];
+// Tenant invitations (SEC-13). Roles a tenant invitation may carry: the four tenant roles
+// of the user_role type (user_tenants.role), the same four the Tenant Portal manages.
+const TENANT_INVITE_ROLES = ['tenant_owner', 'tenant_admin', 'tenant_manager', 'tenant_viewer'];
 // Tenant members who may invite for their own tenant.
 const TENANT_INVITER_ROLES = ['tenant_owner', 'tenant_admin'];
 
@@ -605,6 +605,65 @@ async function sendAdminInvite(supabase: any, body: any): Promise<Response> {
   });
 }
 
+// Tenant invitation e-mail: a Supabase recovery link to the central auth service's reset
+// page (as for the tenant owner in create-tenant-with-admin), sent through send-auth-email
+// with the existing user_invite template. Returns whether the e-mail went out.
+async function sendTenantInviteEmail(supabase: any, p: {
+  email: string; tenantId: string; role: string; firstName: string; tenantName: string; inviterName?: string;
+}): Promise<boolean> {
+  try {
+    const setPasswordRedirect =
+      Deno.env.get('TENANT_RESET_PASSWORD_URL') || 'https://auth.kisanshaktiai.in/reset-password?target=partner';
+
+    const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
+      type: 'recovery',
+      email: p.email,
+      options: { redirectTo: setPasswordRedirect }
+    });
+
+    const actionLink = linkData?.properties?.action_link;
+    if (linkError || !actionLink) {
+      throw new Error(linkError?.message || 'Could not generate set-password link');
+    }
+
+    // Fetch tenant branding for white-label support
+    const { data: whiteLabelConfig } = await supabase
+      .from('white_label_configs')
+      .select('brand_identity')
+      .eq('tenant_id', p.tenantId)
+      .single();
+
+    const brandIdentity = whiteLabelConfig?.brand_identity || {};
+
+    const { data: emailResult, error: emailError } = await supabase.functions.invoke('send-auth-email', {
+      body: {
+        type: 'user_invite',
+        email: p.email,
+        tenantId: p.tenantId,
+        redirectTo: actionLink,
+        metadata: {
+          app_name: brandIdentity.app_name || 'KisanShaktiAI',
+          company_name: brandIdentity.company_name || 'KisanShaktiAI',
+          primary_color: brandIdentity.primary_color || '#6366f1',
+          role: p.role,
+          tenant_name: p.tenantName,
+          inviter_name: p.inviterName || 'Team Admin',
+          invite_url: actionLink,
+          user_name: p.firstName
+        }
+      }
+    });
+
+    if (emailError || emailResult?.success === false) {
+      throw new Error(emailError?.message || emailResult?.error || 'send-auth-email failed');
+    }
+    return true;
+  } catch (emailError) {
+    console.error('Failed to send user invite email:', emailError);
+    return false;
+  }
+}
+
 // Send user invitation
 async function sendUserInvite(supabase: any, body: any): Promise<Response> {
   const { tenantId, email, firstName, lastName, role, tenantName, inviterName, userId } = body;
@@ -699,6 +758,46 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
+  // Resend: a fresh set-password e-mail for an invitation already sent for this tenant.
+  // No new login or membership is created.
+  if (body.resend === true) {
+    const normalized = String(email).toLowerCase().trim();
+    const { data: existing } = await supabase
+      .from('user_invitations')
+      .select('id, user_id, role, first_name, status, metadata')
+      .eq('tenant_id', tenantId)
+      .eq('email', normalized)
+      .in('status', ['sent', 'pending'])
+      .not('user_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!existing) {
+      return new Response(JSON.stringify({ success: false, error: 'No sent invitation found for this e-mail in this tenant' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders }
+      });
+    }
+    const resent = await sendTenantInviteEmail(supabase, {
+      email: normalized, tenantId, role: existing.role, firstName: existing.first_name || firstName,
+      tenantName: tenantName || tenantData.name, inviterName,
+    });
+    await supabase
+      .from('user_invitations')
+      .update({
+        sent_at: resent ? new Date().toISOString() : undefined,
+        updated_at: new Date().toISOString(),
+        metadata: { ...(existing.metadata || {}), email_sent: resent, resent_at: new Date().toISOString() }
+      })
+      .eq('id', existing.id);
+    return new Response(JSON.stringify(resent
+      ? { success: true, invitation_id: existing.id, emailSent: true, message: 'Invitation resent successfully' }
+      : { success: false, error: 'The e-mail could not be sent' }), {
+      status: resent ? 200 : 502,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
   // Comprehensive validation using inlined function (no external call)
   console.log('[sendUserInvite] Validating invitation for:', email, 'tenant:', tenantId);
   const validation = await validateInvitation(supabase, {
@@ -721,6 +820,10 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
 
   const normalizedEmail = validation.normalizedEmail;
 
+  // The invitation is recorded first (traceability), then the person gets a login and
+  // their tenant membership with the chosen role, then a set-password link by e-mail.
+  // This is the same pattern create-tenant-with-admin uses for the tenant owner; before,
+  // an accepted tenant invitation created a login with no tenant membership at all.
   const invitationToken = crypto.randomUUID();
 
   const invitationData = {
@@ -731,15 +834,16 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     role: role,
     invitation_token: invitationToken,
     invitation_type: 'admin_invite',
-    status: 'sent',
+    status: 'pending',
     expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     created_by: userId,
+    invited_by: userId,
     inviter_name: inviterName || 'Team Admin',
     tenant_name: tenantName || tenantData.name,
     metadata: {
-      invitation_source: 'onboarding'
-    },
-    sent_at: new Date().toISOString()
+      invitation_source: 'onboarding',
+      auth_flow: 'set_password_link'
+    }
   };
 
   const { data: invitation, error: insertError } = await supabase
@@ -755,50 +859,94 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  const siteUrl = Deno.env.get('SITE_URL') || Deno.env.get('SUPABASE_URL')?.replace('.supabase.co', '.lovableproject.com') || 'https://app.kisanshaktiai.in';
-  const inviteUrl = `${siteUrl}/accept-invitation?token=${invitationToken}`;
+  // A failed invitation is closed, never deleted, so the attempt stays traceable.
+  const closeInvitation = (reason: string) => supabase
+    .from('user_invitations')
+    .update({
+      status: 'cancelled',
+      updated_at: new Date().toISOString(),
+      metadata: { ...invitationData.metadata, failure: reason }
+    })
+    .eq('id', invitation.id);
 
-  // Fetch tenant branding for white-label support
-  const { data: whiteLabelConfig } = await supabase
-    .from('white_label_configs')
-    .select('brand_identity')
-    .eq('tenant_id', tenantId)
-    .single();
-
-  const brandIdentity = whiteLabelConfig?.brand_identity || {};
-
-  // Call send-auth-email function
-  const { data: emailResult, error: emailError } = await supabase.functions.invoke('send-auth-email', {
-    body: {
-      type: 'user_invite',
-      email: normalizedEmail,
-      tenantId: tenantId,
-      redirectTo: inviteUrl,
-      metadata: {
-        app_name: brandIdentity.app_name || 'KisanShaktiAI',
-        company_name: brandIdentity.company_name || 'KisanShaktiAI',
-        primary_color: brandIdentity.primary_color || '#6366f1',
-        role: role,
-        tenant_name: tenantName || tenantData.name,
-        inviter_name: inviterName || 'Team Admin',
-        invite_url: inviteUrl,
-        user_name: firstName
-      }
+  // 1. Login. The password is never shown, logged or sent: the person sets their own
+  //    through the e-mailed link. It only has to be unguessable.
+  const randomPassword =
+    Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('') + '!A1a';
+  const fullName = `${firstName} ${lastName || ''}`.trim();
+  const { data: created, error: createError } = await supabase.auth.admin.createUser({
+    email: normalizedEmail,
+    password: randomPassword,
+    email_confirm: true,
+    user_metadata: {
+      full_name: fullName,
+      tenant_id: tenantId,
+      invite_role: role,
+      created_via: 'tenant_invitation'
     }
   });
 
-  if (emailError) {
-    console.error('Failed to send user invite email:', emailError);
-    console.warn('Invitation created but email failed to send');
+  if (createError || !created?.user) {
+    const message = createError?.message || 'Failed to create the login';
+    await closeInvitation(message);
+    const exists = /already|registered|exists/i.test(message);
+    return new Response(JSON.stringify({
+      success: false,
+      error: exists ? 'An account with this email already exists.' : message
+    }), {
+      status: exists ? 409 : 500,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
   }
 
-  console.log('User invite email sent:', emailResult);
+  // 2. Tenant membership with the invited role.
+  const { error: membershipError } = await supabase
+    .from('user_tenants')
+    .insert({
+      user_id: created.user.id,
+      tenant_id: tenantId,
+      role,
+      is_active: true,
+      is_primary: false,
+      invited_by: userId,
+      invited_at: new Date().toISOString(),
+      metadata: { invitation_id: invitation.id, created_via: 'tenant_invitation' }
+    });
+
+  if (membershipError) {
+    await closeInvitation(membershipError.message);
+    // Remove only the login created seconds ago, so the e-mail can be invited again.
+    await supabase.auth.admin.deleteUser(created.user.id);
+    return new Response(JSON.stringify({ success: false, error: `Failed to add the tenant membership: ${membershipError.message}` }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
+  // 3. Set-password link, sent with the existing user_invite template.
+  const emailSent = await sendTenantInviteEmail(supabase, {
+    email: normalizedEmail, tenantId, role, firstName,
+    tenantName: tenantName || tenantData.name, inviterName,
+  });
+
+  await supabase
+    .from('user_invitations')
+    .update({
+      user_id: created.user.id,
+      status: 'sent',
+      sent_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      metadata: { ...invitationData.metadata, email_sent: emailSent }
+    })
+    .eq('id', invitation.id);
 
   return new Response(JSON.stringify({
     success: true,
     invitation_id: invitation.id,
-    // SEC-13: the link (it carries the token) goes only to the invited address by e-mail.
-    message: 'Invitation sent successfully'
+    emailSent,
+    message: emailSent
+      ? 'Invitation sent successfully'
+      : 'The user and tenant membership were created, but the e-mail could not be sent. Use Resend.'
   }), {
     status: 200,
     headers: { 'Content-Type': 'application/json', ...corsHeaders }

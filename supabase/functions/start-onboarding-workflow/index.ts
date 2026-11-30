@@ -50,13 +50,29 @@ const handler = async (req: Request): Promise<Response> => {
 
     // Check for existing workflow
     let workflow = null;
-    if (!forceNew) {
+    if (forceNew) {
+      // Restart: the open workflow is kept (status 'cancelled'), never deleted, and a
+      // new one is built from the step templates below - the same behaviour the old
+      // start_onboarding_workflow(p_force_new => true) database function had.
+      const { error: cancelError } = await supabase
+        .from('onboarding_workflows')
+        .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+        .eq('tenant_id', tenantId)
+        .not('status', 'in', '(completed,cancelled)');
+      if (cancelError) {
+        console.error('Failed to close the previous workflow:', cancelError);
+        throw new Error(`Failed to close the previous workflow: ${cancelError.message}`);
+      }
+    } else {
+      // The tenant's latest open workflow. Cancelled ones (kept from a restart) are not reused.
       const { data: existingWorkflow } = await supabase
         .from('onboarding_workflows')
         .select('*')
         .eq('tenant_id', tenantId)
-        .neq('status', 'completed')
-        .single();
+        .not('status', 'in', '(completed,cancelled)')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
       if (existingWorkflow) {
         console.log('Found existing template-based workflow:', existingWorkflow.id);

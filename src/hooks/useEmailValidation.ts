@@ -72,10 +72,13 @@ export function useEmailValidation({
       setError(null);
 
       try {
+        // The checks live in user-invitations (action 'validate'); the old
+        // validate-user-invitation function is not deployed.
         const { data, error: functionError } = await supabase.functions.invoke(
-          'validate-user-invitation',
+          'user-invitations',
           {
             body: {
+              action: 'validate',
               email: debouncedEmail,
               tenantId,
               invitationType,
@@ -84,7 +87,13 @@ export function useEmailValidation({
           }
         );
 
-        if (functionError) {
+        // The live check is for the Owner only. For anyone else no hint is shown;
+        // sending still runs the same checks on the server.
+        const status = (functionError as { context?: { status?: number } } | null)?.context?.status;
+        if (functionError && (status === 401 || status === 403)) {
+          setValidationData(null);
+          setError(null);
+        } else if (functionError) {
           console.error('[useEmailValidation] Function error:', functionError);
           setError('Failed to validate email. Please try again.');
           setValidationData(null);

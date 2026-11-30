@@ -163,14 +163,15 @@ export default function TenantOnboarding() {
 
       console.log('Starting onboarding workflow for tenant:', tenantId);
       
-      const { data, error } = await supabase.rpc('start_onboarding_workflow' as any, {
-        p_tenant_id: tenantId,
-        p_force_new: false,
+      // Same step catalogue as the wizard (onboarding_step_templates), so every step
+      // created here has a screen.
+      const { data, error } = await supabase.functions.invoke('start-onboarding-workflow', {
+        body: { tenantId, forceNew: false },
       });
       
-      if (error) {
-        console.error('RPC error:', error);
-        throw new Error(`Failed to start workflow: ${error.message}`);
+      if (error || data?.success === false) {
+        console.error('Start workflow error:', error || data?.error);
+        throw new Error(`Failed to start workflow: ${error?.message || data?.error}`);
       }
       
       console.log('Workflow creation result:', data);
@@ -201,14 +202,15 @@ export default function TenantOnboarding() {
 
       console.log('Restarting onboarding workflow for tenant:', tenantId);
       
-      const { data, error } = await supabase.rpc('start_onboarding_workflow' as any, {
-        p_tenant_id: tenantId,
-        p_force_new: true,
+      // The open workflow is kept as 'cancelled' and a new one is built from the
+      // step templates (the wizard's own catalogue).
+      const { data, error } = await supabase.functions.invoke('start-onboarding-workflow', {
+        body: { tenantId, forceNew: true },
       });
       
-      if (error) {
-        console.error('RPC error:', error);
-        throw new Error(`Failed to restart workflow: ${error.message}`);
+      if (error || data?.success === false) {
+        console.error('Restart workflow error:', error || data?.error);
+        throw new Error(`Failed to restart workflow: ${error?.message || data?.error}`);
       }
       
       console.log('Workflow restart result:', data);
