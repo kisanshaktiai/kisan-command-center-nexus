@@ -51,11 +51,18 @@ const TenantManagement: React.FC = () => {
     handleSaveTenant,
     closeDetailsModal,
     closeEditModal,
+    handleSuspendTenant,
+    handleReactivateTenant,
   } = useTenantPageState();
 
-  const handleDeleteTenant = async (tenantId: string): Promise<boolean> => {
-    console.log('TenantManagement: Delete tenant requested:', tenantId);
-    // TODO: Implement delete functionality
+  // A tenant is never deleted; its data stays. The card and list action suspends
+  // an active or trial tenant and reactivates a suspended one. Cancelled and
+  // archived tenants are closed and are not changed from here.
+  const handleSuspendOrReactivate = async (tenantId: string): Promise<boolean> => {
+    const tenant = tenants.find((t) => t.id === tenantId);
+    if (!tenant) return false;
+    if (tenant.status === 'suspended') return handleReactivateTenant(tenantId);
+    if (tenant.status === 'active' || tenant.status === 'trial') return handleSuspendTenant(tenantId);
     return false;
   };
 
@@ -146,7 +153,7 @@ const TenantManagement: React.FC = () => {
           formattedTenants={formattedTenants}
           viewPreferences={viewPreferences}
           onEdit={handleEditTenant}
-          onDelete={handleDeleteTenant}
+          onDelete={handleSuspendOrReactivate}
           onViewDetails={handleViewDetails}
           tenantMetrics={tenantMetrics}
         />

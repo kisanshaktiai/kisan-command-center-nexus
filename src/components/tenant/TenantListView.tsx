@@ -2,7 +2,7 @@
 import React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Edit, Trash2, Building2 } from 'lucide-react';
+import { Edit, Pause, Play, Building2 } from 'lucide-react';
 import { Tenant } from '@/types/tenant';
 import { tenantService } from '@/services/tenantService';
 import { TenantMetrics } from '@/types/tenantView';
@@ -119,11 +119,22 @@ export const TenantListView: React.FC<TenantListViewProps> = ({
                     size="sm"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDelete(tenant.id);
+                      // Same confirmation as the tenant card: suspend or reactivate, never delete.
+                      if (window.confirm(
+                        tenant.status === 'suspended'
+                          ? 'Are you sure you want to reactivate this tenant?'
+                          : 'Are you sure you want to suspend this tenant? This action can be reversed.'
+                      )) {
+                        onDelete(tenant.id);
+                      }
                     }}
-                    className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                    disabled={tenant.status !== 'suspended' && tenant.status !== 'active' && tenant.status !== 'trial'}
+                    title={tenant.status === 'suspended' ? 'Reactivate' : 'Suspend'}
+                    className={tenant.status === 'suspended'
+                      ? 'h-8 w-8 p-0 text-primary hover:text-primary'
+                      : 'h-8 w-8 p-0 text-destructive hover:text-destructive'}
                   >
-                    <Trash2 className="h-4 w-4" />
+                    {tenant.status === 'suspended' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
                   </Button>
                 </div>
               </div>

@@ -3,32 +3,34 @@
 -- Repo: kisan-command-center-nexus. NOT APPLIED - review, run one block at a time.
 -- ============================================================================
 
--- BLOCK 1 + 2 (DATA-03): deleting a tenants row cascades through 110 foreign keys
--- (farmers, lands, invoices, audit rows). A tenant can now be deleted only after it
--- has been archived (status = 'archived'), which is the lifecycle the portal already
--- follows (suspend -> archive). Nothing is deleted by this change.
--- Can affect: any code path that hard-deletes a live tenant - none is in use in the
--- SaaS Admin Portal (its delete button is a stub) and the Tenant Portal never sends a
--- tenant delete (checked 2026-11-29). The deployed tenant-data-api function loses
--- the ability to delete a live tenant, which is the intent.
+-- BLOCK 1 + 2 (DATA-03): a tenant is never deleted (platform rule, confirmed by the
+-- owner 2026-11-30). Disabling a tenant is done by status: suspend / reactivate
+-- (suspend_tenant, reactivate_tenant), cancelled, archived (archive_tenant_data).
+-- Deleting a tenants row would cascade through 110 foreign keys (farmers, lands,
+-- invoices, audit rows), so the database refuses every DELETE on tenants, from
+-- every role and every app. Nothing is deleted by this change.
+-- Revised 2026-11-30: the first draft allowed deletion once a tenant was archived;
+-- that broke the rule and is removed.
+-- Can affect: create-tenant-with-admin used to delete a half-created tenant when a
+-- later step failed; its revised version (fix batch 6) closes it instead (status
+-- cancelled, name freed) and MUST be deployed before this block runs. The legacy
+-- deployed function tenant-data-api loses the ability to delete a tenant, which is
+-- the intent. No browser code in the three apps deletes tenants (checked 2026-11-30).
 -- Re-test: Tenant Management list, create, suspend, reactivate.
-CREATE OR REPLACE FUNCTION public.tg_block_live_tenant_delete()
+CREATE OR REPLACE FUNCTION public.tg_block_tenant_delete()
  RETURNS trigger
  LANGUAGE plpgsql
  SET search_path TO ''
 AS $function$
 BEGIN
-  IF OLD.status::text IS DISTINCT FROM 'archived' THEN
-    RAISE EXCEPTION 'Tenant % cannot be deleted while its status is %. Archive it first.', OLD.id, OLD.status
-      USING ERRCODE = '42501';
-  END IF;
-  RETURN OLD;
+  RAISE EXCEPTION 'Tenants are never deleted. Suspend, cancel or archive tenant % instead.', OLD.id
+    USING ERRCODE = '42501';
 END;
 $function$;
 
-CREATE TRIGGER trg_block_live_tenant_delete
+CREATE TRIGGER trg_block_tenant_delete
   BEFORE DELETE ON public.tenants
-  FOR EACH ROW EXECUTE FUNCTION public.tg_block_live_tenant_delete();
+  FOR EACH ROW EXECUTE FUNCTION public.tg_block_tenant_delete();
 
 -- BLOCK 3 (SEC-09): reassign_lead could be called by ANY signed-in user of any app
 -- for any lead. This is the live body with one check added at the top (same pattern
@@ -77,6 +79,6 @@ REVOKE EXECUTE ON FUNCTION public.mark_invitation_clicked(text)  FROM PUBLIC, an
 REVOKE EXECUTE ON FUNCTION public.mark_invite_used(text)         FROM PUBLIC, anon, authenticated;
 
 -- ROLLBACK:
---   DROP TRIGGER trg_block_live_tenant_delete ON public.tenants;   -- (new object from this file)
+--   ALTER TABLE public.tenants DISABLE TRIGGER trg_block_tenant_delete;   -- a deliberate, visible act
 --   reassign_lead: re-run CREATE OR REPLACE without the IF ... END IF block.
 --   GRANT EXECUTE ON FUNCTION public.mark_invitation_accepted(text) TO authenticated;  (and the other two)

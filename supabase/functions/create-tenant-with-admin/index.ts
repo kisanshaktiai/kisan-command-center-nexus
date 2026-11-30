@@ -32,6 +32,44 @@ interface CreateTenantRequest {
   metadata?: any;
 }
 
+// A tenant is never deleted (platform rule; the database refuses DELETE on
+// tenants). When a later creation step fails, the half-created tenant is closed
+// instead: status 'cancelled', the failure recorded in metadata, and its slug and
+// subdomain renamed so the same name can be used again at once.
+async function cancelHalfCreatedTenant(
+  supabase: any,
+  tenant: any,
+  failedStep: string,
+  reason: string,
+  requestId: string,
+  correlationId: string
+): Promise<void> {
+  const suffix = `--failed-${String(tenant.id).slice(0, 8)}`;
+  const { error } = await supabase
+    .from('tenants')
+    .update({
+      status: 'cancelled',
+      slug: `${String(tenant.slug).slice(0, 50 - suffix.length)}${suffix}`,
+      subdomain: tenant.subdomain ? `${String(tenant.subdomain).slice(0, 100 - suffix.length)}${suffix}` : null,
+      metadata: {
+        ...(tenant.metadata || {}),
+        creation_failed: {
+          step: failedStep,
+          reason,
+          request_id: requestId,
+          correlation_id: correlationId,
+          original_slug: tenant.slug,
+          original_subdomain: tenant.subdomain ?? null,
+          at: new Date().toISOString(),
+        },
+      },
+    })
+    .eq('id', tenant.id);
+  if (error) {
+    console.error(`[${requestId}] Could not close half-created tenant ${tenant.id}:`, error);
+  }
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -255,8 +293,8 @@ serve(async (req) => {
     if (adminUserError) {
       console.error(`[${requestId}] Error creating admin user:`, adminUserError);
       
-      // Rollback tenant creation
-      await supabase.from('tenants').delete().eq('id', tenant.id);
+      // Close the half-created tenant (never deleted)
+      await cancelHalfCreatedTenant(supabase, tenant, 'admin_user', adminUserError.message, requestId, correlationId);
       
       return new Response(
         JSON.stringify({
@@ -296,8 +334,9 @@ serve(async (req) => {
     if (relationshipError) {
       console.error(`[${requestId}] Error creating user-tenant relationship:`, relationshipError);
       
-      // Rollback - delete tenant and user
-      await supabase.from('tenants').delete().eq('id', tenant.id);
+      // Close the half-created tenant (never deleted) and remove the login created
+      // seconds ago, so the owner e-mail can be used again on retry.
+      await cancelHalfCreatedTenant(supabase, tenant, 'user_tenant_relationship', relationshipError.message, requestId, correlationId);
       await supabase.auth.admin.deleteUser(adminUserData.user.id);
       
       return new Response(

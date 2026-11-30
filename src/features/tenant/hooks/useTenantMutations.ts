@@ -109,7 +109,7 @@ export const useTenantMutations = () => {
 
   const deleteTenantMutation = useMutation({
     mutationFn: async (id: string) => {
-      const result = await tenantBusinessService.suspendTenant(id, 'Deleted by admin');
+      const result = await tenantBusinessService.suspendTenant(id, 'Suspended by admin');
       if (!result.success) {
         throw new Error(result.error);
       }
