@@ -7,10 +7,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Building2, MapPin, Phone, Mail, FileText, CheckCircle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { supabase } from '@/integrations/supabase/client';
+import { useNotifications } from '@/hooks/useNotifications';
 
 interface CompanyProfileStepProps {
   tenantId: string;
-  onComplete: (data: any) => void;
+  onComplete: (data: any) => void | Promise<void>;
   data: any;
   onDataChange: (data: any) => void;
   helpText?: string;
@@ -43,6 +46,8 @@ export const CompanyProfileStep: React.FC<CompanyProfileStepProps> = ({
     address: tenantInfo?.business_address || data.address || '',
     description: data.description || ''
   });
+  const { t } = useTranslation('admin');
+  const { showError } = useNotifications();
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -103,10 +108,51 @@ export const CompanyProfileStep: React.FC<CompanyProfileStepProps> = ({
     setIsSubmitting(true);
     
     try {
-      await new Promise(resolve => setTimeout(resolve, 1000)); // Simulate API call
-      onComplete(formData);
-    } catch (error) {
+      // Save the company details on the tenant itself. Before, this step only waited
+      // one second and saved nothing outside the onboarding step record.
+      const { data: current, error: readError } = await supabase
+        .from('tenants')
+        .select('business_address')
+        .eq('id', tenantId)
+        .single();
+      if (readError) throw readError;
+
+      const update: Record<string, unknown> = {
+        name: formData.companyName.trim(),
+        owner_name: formData.ownerName.trim(),
+        owner_phone: formData.phone.trim(),
+        business_registration: formData.businessRegistration.trim() || null
+      };
+
+      // The address is stored as { street, city, state, postal_code, country } (tenant form).
+      // This step has one address box: it is saved as the street line, unless the tenant
+      // form has already filled the other parts - then the address stays with that form.
+      const existingAddress =
+        current?.business_address && typeof current.business_address === 'object' && !Array.isArray(current.business_address)
+          ? (current.business_address as Record<string, unknown>)
+          : {};
+      const hasOtherParts = ['city', 'state', 'postal_code', 'country'].some(key => !!existingAddress[key]);
+      if (!hasOtherParts) {
+        update.business_address = { ...existingAddress, street: formData.address.trim() };
+      }
+
+      const { data: saved, error: updateError } = await supabase
+        .from('tenants')
+        .update(update as never)
+        .eq('id', tenantId)
+        .select('id');
+      if (updateError) throw updateError;
+      // Row-level security answers an update it does not allow with no rows and no error.
+      if (!saved || saved.length === 0) {
+        throw new Error(t('tenantOnboarding.tenantNotUpdated'));
+      }
+
+      await onComplete(formData);
+    } catch (error: any) {
       console.error('Error submitting company profile:', error);
+      showError(t('tenantOnboarding.companyProfile.saveFailed'), {
+        description: error?.message || String(error)
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -191,10 +237,13 @@ export const CompanyProfileStep: React.FC<CompanyProfileStepProps> = ({
                   id="email"
                   type="email"
                   value={formData.email}
-                  onChange={(e) => handleInputChange('email', e.target.value)}
-                  placeholder="Enter email address"
+                  readOnly
+                  aria-describedby="email-hint"
                   className={errors.email ? 'border-red-500' : ''}
                 />
+                <p id="email-hint" className="text-xs text-muted-foreground">
+                  {t('tenantOnboarding.companyProfile.emailReadOnly')}
+                </p>
                 {errors.email && (
                   <p className="text-sm text-red-500">{errors.email}</p>
                 )}

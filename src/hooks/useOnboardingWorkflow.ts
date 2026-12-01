@@ -35,12 +35,10 @@ export const useOnboardingWorkflow = ({
   const [steps, setSteps] = useState<OnboardingStep[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const { showSuccess, showError } = useNotifications();
+  const { showError } = useNotifications();
 
   const createWorkflow = useCallback(async (): Promise<OnboardingWorkflow | null> => {
     try {
-      console.log('🚀 Creating workflow for tenant:', tenantId);
-      
       const { data, error } = await supabase.functions.invoke('start-onboarding-workflow', {
         body: { tenantId, forceNew: false }
       });
@@ -59,7 +57,6 @@ export const useOnboardingWorkflow = ({
         };
         
         setWorkflow(newWorkflow);
-        showSuccess(`Workflow initialized with ${data.steps_created} steps`);
         return newWorkflow;
       } else {
         throw new Error(data?.error || 'Failed to create workflow');
@@ -69,12 +66,10 @@ export const useOnboardingWorkflow = ({
       setError(error.message);
       throw error;
     }
-  }, [tenantId, showSuccess]);
+  }, [tenantId]);
 
   const loadWorkflow = useCallback(async (workflowId: string): Promise<OnboardingWorkflow | null> => {
     try {
-      console.log('📂 Loading workflow:', workflowId);
-      
       const { data, error } = await supabase
         .from('onboarding_workflows')
         .select('id, tenant_id, status, current_step, total_steps')
@@ -95,8 +90,6 @@ export const useOnboardingWorkflow = ({
 
   const loadSteps = useCallback(async (workflowId: string): Promise<OnboardingStep[]> => {
     try {
-      console.log('📋 Loading steps for workflow:', workflowId);
-      
       const { data, error } = await supabase
         .from('onboarding_steps')
         .select('*')
@@ -107,14 +100,9 @@ export const useOnboardingWorkflow = ({
         throw error;
       }
 
-      if (!data || data.length === 0) {
-        console.warn('⚠️ No steps found for workflow:', workflowId);
-        return [];
-      }
-
-      console.log('✅ Loaded steps:', data.length);
-      setSteps(data);
-      return data;
+      // An empty list is stored too, so steps of a previously opened tenant never stay on screen.
+      setSteps(data || []);
+      return data || [];
     } catch (error: any) {
       console.error('❌ Error loading steps:', error);
       throw error;
@@ -123,13 +111,15 @@ export const useOnboardingWorkflow = ({
 
   const initialize = useCallback(async () => {
     if (!tenantId) {
-      console.log('❌ No tenant ID provided');
       return;
     }
 
     try {
       setIsLoading(true);
       setError(null);
+      // Nothing of a previously opened tenant may stay on screen while this one loads.
+      setWorkflow(null);
+      setSteps([]);
 
       let workflowResult: OnboardingWorkflow | null = null;
 
@@ -181,32 +171,41 @@ export const useOnboardingWorkflow = ({
       });
 
       if (error) {
-        throw new Error(`Failed to update step: ${error.message}`);
+        // The function answers a failure with a JSON body; show its reason, not only the HTTP status.
+        let reason = error.message;
+        try {
+          const body = await (error as any)?.context?.json?.();
+          reason = body?.error?.message || body?.error || body?.message || reason;
+        } catch {
+          // body was not JSON: keep the transport message
+        }
+        throw new Error(typeof reason === 'string' ? reason : error.message);
       }
 
-      if (!data.success) {
-        throw new Error(data.error || 'Failed to update step');
+      if (!data?.success) {
+        throw new Error(data?.error || 'Failed to update step');
       }
 
+      // Keep exactly what the database now holds for this step.
+      const saved = data.step as OnboardingStep | undefined;
       setSteps(currentSteps => 
         currentSteps.map(step => 
           step.step_number === stepNumber 
-            ? { ...step, step_status: status, step_data: { ...step.step_data, ...stepData } }
+            ? (saved && saved.id === step.id
+                ? saved
+                : { ...step, step_status: status, step_data: { ...step.step_data, ...stepData } })
             : step
         )
       );
-
-      showSuccess(`Step ${stepNumber} updated successfully`);
     } catch (error: any) {
       console.error('❌ Error updating step:', error);
-      showError('Failed to update step status');
+      showError(error?.message || 'Failed to update step status');
       throw error;
     }
-  }, [workflow?.id, steps, showSuccess, showError]);
+  }, [workflow?.id, steps, showError]);
 
   useEffect(() => {
     if (tenantId) {
-      console.log('🔄 Initializing workflow for tenant:', tenantId);
       initialize();
     } else {
       setIsLoading(false);

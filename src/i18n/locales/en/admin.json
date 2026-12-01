@@ -578,5 +578,61 @@
       "description": "What each tenant plan includes by default. Onboarding starts from this and can be adjusted per tenant.",
       "feature": "Feature"
     }
+  },
+  "tenantOnboarding": {
+    "title": "Tenant onboarding",
+    "plan": "{{plan}} plan",
+    "stepsDone": "{{done}} of {{total}} steps done",
+    "stepOf": "Step {{current}} of {{total}}",
+    "stepNumber": "Step {{number}}",
+    "loadingTitle": "Loading onboarding",
+    "loadingTenant": "Loading the tenant…",
+    "loadingWorkflow": "Loading the onboarding steps…",
+    "errorTitle": "Onboarding could not be loaded",
+    "errorDescription": "Nothing was changed.",
+    "errorUnknown": "Unknown error",
+    "errorNoTenant": "No tenant was selected. Choose a tenant to start onboarding.",
+    "retry": "Retry",
+    "close": "Close",
+    "noStepsTitle": "No onboarding steps",
+    "noStepsDescription": "No onboarding steps were found for this tenant.",
+    "reloadSteps": "Reload steps",
+    "previous": "Previous",
+    "next": "Next",
+    "nextWithoutSaving": "Next without saving",
+    "saving": "Saving…",
+    "stepSaved": "This step is saved",
+    "stepNotSavedYet": "This step is not saved yet",
+    "stepNotSaved": "This step was not saved",
+    "saveFailedGeneric": "The step could not be saved.",
+    "tenantNotUpdated": "The tenant record was not updated. Your account may not be allowed to change this tenant.",
+    "noScreenTitle": "No screen for this step",
+    "noScreenStep": "Step: {{step}}",
+    "noScreenHelp": "This workflow was created with an older step list. Use Restart on the Tenant Onboarding page to move this tenant to the current steps; the old workflow is kept.",
+    "status": {
+      "pending": "Pending",
+      "in_progress": "In progress",
+      "completed": "Completed",
+      "skipped": "Skipped",
+      "failed": "Failed"
+    },
+    "steps": {
+      "company_profile": "Company profile",
+      "branding": "Branding",
+      "users_and_roles": "Users and roles",
+      "billing_plan": "Billing plan",
+      "feature_selection": "Feature selection",
+      "domain_and_whitelabel": "Domain and white label",
+      "review_and_go_live": "Review and go live"
+    },
+    "companyProfile": {
+      "saveFailed": "Company profile was not saved",
+      "emailReadOnly": "The owner's login e-mail. It is not changed from this step."
+    },
+    "review": {
+      "stepsTitle": "Onboarding steps",
+      "stepsDone": "All required steps before this one are completed",
+      "stepsOpen": "Not completed yet: {{steps}}"
+    }
   }
 }

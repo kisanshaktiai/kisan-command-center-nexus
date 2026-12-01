@@ -6,12 +6,14 @@ import { Badge } from '@/components/ui/badge';
 import { CheckCircle, XCircle, AlertCircle, Rocket } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useNotifications } from '@/hooks/useNotifications';
+import { useTranslation } from 'react-i18next';
 
 interface ReviewGoLiveStepProps {
   tenantId: string;
-  onComplete: (data: any) => void;
+  onComplete: (data: any) => void | Promise<void>;
   data: any;
   onDataChange: (data: any) => void;
+  previousSteps?: { step_name: string; step_status: string; step_data?: any }[];
 }
 
 interface ChecklistItem {
@@ -26,9 +28,11 @@ export const ReviewGoLiveStep: React.FC<ReviewGoLiveStepProps> = ({
   tenantId,
   onComplete,
   data,
-  onDataChange
+  onDataChange,
+  previousSteps = []
 }) => {
-  const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
+  const { t } = useTranslation('admin');
+  const [tenantChecklist, setChecklist] = useState<ChecklistItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isGoingLive, setIsGoingLive] = useState(false);
   const { showSuccess, showError } = useNotifications();
@@ -145,6 +149,28 @@ export const ReviewGoLiveStep: React.FC<ReviewGoLiveStepProps> = ({
     }
   };
 
+  // The earlier onboarding steps are part of the checklist: a required step that is
+  // not completed blocks go-live. Before, a tenant could go live with every step pending.
+  const openRequiredSteps = previousSteps.filter(
+    step => step.step_data?.is_required !== false && step.step_status !== 'completed' && step.step_status !== 'skipped'
+  );
+  const checklist: ChecklistItem[] = [
+    {
+      id: 'onboarding_steps',
+      title: t('tenantOnboarding.review.stepsTitle'),
+      description: openRequiredSteps.length === 0
+        ? t('tenantOnboarding.review.stepsDone')
+        : t('tenantOnboarding.review.stepsOpen', {
+            steps: openRequiredSteps
+              .map(step => t(`tenantOnboarding.steps.${step.step_name}`, { defaultValue: step.step_name.replace(/_/g, ' ') }))
+              .join(', ')
+          }),
+      status: openRequiredSteps.length === 0 ? 'complete' : 'incomplete',
+      required: true
+    },
+    ...tenantChecklist
+  ];
+
   const handleGoLive = async () => {
     try {
       setIsGoingLive(true);
@@ -160,7 +186,7 @@ export const ReviewGoLiveStep: React.FC<ReviewGoLiveStepProps> = ({
       }
 
       // Update tenant status to active and mark onboarding as complete
-      const { error: updateError } = await supabase
+      const { data: activated, error: updateError } = await supabase
         .from('tenants')
         .update({
           status: 'active',
@@ -169,9 +195,15 @@ export const ReviewGoLiveStep: React.FC<ReviewGoLiveStepProps> = ({
           onboarding_completed_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         })
-        .eq('id', tenantId);
+        .eq('id', tenantId)
+        .select('id');
 
       if (updateError) throw updateError;
+      // Row-level security answers an update it does not allow with no rows and no error;
+      // before, that case was reported as "now live".
+      if (!activated || activated.length === 0) {
+        throw new Error(t('tenantOnboarding.tenantNotUpdated'));
+      }
 
       const completionData = {
         goLiveDate: new Date().toISOString(),
@@ -181,10 +213,10 @@ export const ReviewGoLiveStep: React.FC<ReviewGoLiveStepProps> = ({
       };
 
       showSuccess('Congratulations! Your tenant is now live!');
-      onComplete(completionData);
-    } catch (error) {
+      await onComplete(completionData);
+    } catch (error: any) {
       console.error('Error going live:', error);
-      showError('Failed to activate tenant');
+      showError('Failed to activate tenant', { description: error?.message || String(error) });
     } finally {
       setIsGoingLive(false);
     }

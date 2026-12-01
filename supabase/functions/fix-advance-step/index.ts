@@ -63,6 +63,10 @@ const handler = async (req: Request): Promise<Response> => {
       .update({
         step_status: newStatus,
         step_data: { ...currentStep.step_data, ...stepData },
+        // When the step was completed. Kept as it is when a completed step is saved again.
+        completed_at: newStatus === 'completed'
+          ? (currentStep.completed_at || new Date().toISOString())
+          : null,
         updated_at: new Date().toISOString()
       })
       .eq('id', stepId)
@@ -74,26 +78,9 @@ const handler = async (req: Request): Promise<Response> => {
       throw new Error(`Failed to update step: ${updateError.message}`);
     }
 
-    // Update workflow progress if step is completed
-    if (newStatus === 'completed') {
-      const { data: allSteps } = await supabase
-        .from('onboarding_steps')
-        .select('step_status')
-        .eq('workflow_id', currentStep.workflow_id);
-
-      if (allSteps) {
-        const completedSteps = allSteps.filter(s => s.step_status === 'completed').length;
-        const nextStep = allSteps.find(s => s.step_status === 'pending');
-        
-        await supabase
-          .from('onboarding_workflows')
-          .update({
-            current_step: nextStep ? currentStep.step_number + 1 : currentStep.step_number,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', currentStep.workflow_id);
-      }
-    }
+    // The workflow's current step, status and completion time are set by the database
+    // trigger trg_update_workflow_progress on onboarding_steps. This function used to write
+    // current_step a second time (step number + 1), which pushed it past the last step.
 
     console.log('Step updated successfully:', updatedStep.id);
 

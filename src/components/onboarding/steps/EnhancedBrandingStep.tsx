@@ -265,6 +265,13 @@ export const EnhancedBrandingStep: React.FC<EnhancedBrandingStepProps> = ({
 
   const handleSave = async () => {
     if (!config || !tenantId) return;
+
+    // Nothing changed and a saved configuration exists: the step is simply confirmed.
+    // Before, the button stayed disabled in this case and the step could never be completed.
+    if (!hasUnsavedChanges && whiteLabelConfig) {
+      onComplete();
+      return;
+    }
     
     const configData = {
       brand_identity: config.brand_identity,
@@ -383,7 +390,7 @@ export const EnhancedBrandingStep: React.FC<EnhancedBrandingStepProps> = ({
             )}
             <Button
               onClick={handleSave}
-              disabled={!hasUnsavedChanges || isSaving}
+              disabled={isSaving}
               className="min-w-[100px]"
             >
               {isSaving ? (
