@@ -1,3 +1,7 @@
+-- SUPERSEDED 2026-12-01 - DO NOT RUN. Replaced by 20261201130100..130400 (platform staff read only).
+-- This draft only moved the tables from the public key to every signed-in user, which still
+-- lets every Tenant Portal user read them. Kept for the record.
+
 -- ============================================================================
 -- SEC-11 / SEC-15 (step 1): stop the PUBLIC key from reading the decision-brain
 -- intellectual property and the farm-location forecast table.
