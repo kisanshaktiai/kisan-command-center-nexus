@@ -10,6 +10,7 @@ import { ConsolidatedTenantOnboardingWizard } from '@/components/onboarding/Cons
 import { supabase } from '@/integrations/supabase/client';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNotifications } from '@/hooks/useNotifications';
+import { useTranslation } from 'react-i18next';
 
 interface OnboardingWorkflow {
   id: string;
@@ -61,21 +62,6 @@ interface OnboardingStatusResponse {
   steps?: OnboardingStep[];
 }
 
-type StepStatus = 'pending' | 'in_progress' | 'completed' | 'skipped' | 'failed';
-
-interface RpcResponse {
-  success: boolean;
-  error?: string;
-  step_id?: string;
-  new_status?: string;
-  workflow_updated?: boolean;
-}
-
-// Type guard to check if response is a valid RpcResponse
-function isRpcResponse(data: any): data is RpcResponse {
-  return data && typeof data === 'object' && typeof data.success === 'boolean';
-}
-
 export default function TenantOnboarding() {
   const [selectedWorkflow, setSelectedWorkflow] = useState<OnboardingWorkflow | null>(null);
   const [selectedTenant, setSelectedTenant] = useState<string>('');
@@ -83,8 +69,10 @@ export default function TenantOnboarding() {
   const [showWizard, setShowWizard] = useState(false);
   const [wizardTenantId, setWizardTenantId] = useState<string>('');
   const [wizardWorkflowId, setWizardWorkflowId] = useState<string>('');
+  const [wizardStepNumber, setWizardStepNumber] = useState<number | undefined>(undefined);
   const queryClient = useQueryClient();
   const { showSuccess, showError } = useNotifications();
+  const { t } = useTranslation('admin');
 
   // Fetch onboarding workflows
   const { data: workflows = [], isLoading: workflowsLoading, refetch: refetchWorkflows } = useQuery({
@@ -230,62 +218,6 @@ export default function TenantOnboarding() {
     }
   });
 
-  // Update step status mutation with corrected types
-  const updateStepMutation = useMutation({
-    mutationFn: async ({ stepId, status, stepData = {} }: { stepId: string; status: StepStatus; stepData?: Record<string, any> }) => {
-      // Validate inputs
-      if (!stepId || stepId.trim() === '') {
-        throw new Error('Invalid step ID provided');
-      }
-      
-      if (!status || status.trim() === '') {
-        throw new Error('Invalid status provided');
-      }
-
-      // Ensure stepData is a valid JSON object
-      const validStepData = stepData && typeof stepData === 'object' ? stepData : {};
-
-      console.log('Updating step:', { stepId, status, stepData: validStepData });
-
-      // Call the RPC function
-      const { data, error } = await supabase.rpc('advance_onboarding_step', {
-        p_step_id: stepId,
-        p_new_status: status, // Now properly typed as StepStatus
-        p_step_data: validStepData
-      });
-      
-      if (error) {
-        console.error('RPC error:', error);
-        throw new Error(`Failed to update step: ${error.message}`);
-      }
-
-      // Safe type conversion with type guard
-      if (!isRpcResponse(data)) {
-        console.error('Unexpected response format:', data);
-        throw new Error('Unexpected response format from server');
-      }
-      
-      // Check if the function returned an error in the data
-      if (data.success === false) {
-        throw new Error(data.error || 'Unknown error occurred');
-      }
-      
-      console.log('Step update result:', data);
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['onboarding-steps'] });
-      queryClient.invalidateQueries({ queryKey: ['onboarding-workflows'] });
-      showSuccess('Step updated successfully');
-    },
-    onError: (error: any) => {
-      console.error('Error updating step:', error);
-      showError('Failed to update step', {
-        description: error.message || 'Please try again later or contact support if the problem persists.'
-      });
-    }
-  });
-
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'completed': return 'bg-green-500';
@@ -310,14 +242,13 @@ export default function TenantOnboarding() {
     return Math.round((workflow.current_step / workflow.total_steps) * 100);
   };
 
-  const canStartStep = (step: OnboardingStep) => {
-    return step.step_status === 'pending' && 
-           (step.step_number === 1 || 
-            steps.some(s => s.step_number === step.step_number - 1 && s.step_status === 'completed'));
-  };
-
-  const canCompleteStep = (step: OnboardingStep) => {
-    return step.step_status === 'in_progress';
+  // Opens the wizard of this workflow on the chosen step.
+  const handleOpenStep = (workflow: OnboardingWorkflow, stepNumber: number) => {
+    setSelectedWorkflow(null);
+    setWizardTenantId(workflow.tenant_id);
+    setWizardWorkflowId(workflow.id);
+    setWizardStepNumber(stepNumber);
+    setShowWizard(true);
   };
 
   const handleRefreshTenants = () => {
@@ -457,11 +388,13 @@ export default function TenantOnboarding() {
           setShowWizard(false);
           setWizardTenantId('');
           setWizardWorkflowId('');
+          setWizardStepNumber(undefined);
           // Refresh data after wizard closes
           refetchWorkflows();
         }}
         tenantId={wizardTenantId}
         workflowId={wizardWorkflowId}
+        initialStepNumber={wizardStepNumber}
       />
 
       <Tabs defaultValue="active" className="space-y-4">
@@ -674,7 +607,9 @@ export default function TenantOnboarding() {
                           {getStatusIcon(step.step_status)}
                         </div>
                         <div>
-                          <h4 className="font-medium">{step.step_name}</h4>
+                          <h4 className="font-medium">
+                            {t(`tenantOnboarding.steps.${step.step_name}`, { defaultValue: step.step_name.replace(/_/g, ' ') })}
+                          </h4>
                           <p className="text-sm text-muted-foreground">
                             {step.step_data?.description || 'No description available'}
                           </p>
@@ -689,33 +624,15 @@ export default function TenantOnboarding() {
                         <Badge className={getStatusColor(step.step_status)}>
                           {step.step_status}
                         </Badge>
-                        {canCompleteStep(step) && (
-                          <Button
-                            size="sm"
-                            onClick={() => updateStepMutation.mutate({ 
-                              stepId: step.id, 
-                              status: 'completed',
-                              stepData: { completed_by: 'admin', completed_at: new Date().toISOString() }
-                            })}
-                            disabled={updateStepMutation.isPending}
-                          >
-                            Complete
-                          </Button>
-                        )}
-                        {canStartStep(step) && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => updateStepMutation.mutate({ 
-                              stepId: step.id, 
-                              status: 'in_progress',
-                              stepData: { started_by: 'admin', started_at: new Date().toISOString() }
-                            })}
-                            disabled={updateStepMutation.isPending}
-                          >
-                            Start
-                          </Button>
-                        )}
+                        {/* A step is completed only by saving its form in the wizard. The old
+                            Start / Complete buttons marked steps done without saving anything. */}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleOpenStep(selectedWorkflow, step.step_number)}
+                        >
+                          {t('tenantOnboarding.openStep')}
+                        </Button>
                       </div>
                     </div>
                   ))}

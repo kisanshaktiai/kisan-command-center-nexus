@@ -21,6 +21,8 @@ interface ConsolidatedTenantOnboardingWizardProps {
   onClose: () => void;
   tenantId: string;
   workflowId?: string;
+  // Open the wizard on this step (step_number); otherwise on the first unfinished step.
+  initialStepNumber?: number;
 }
 
 // Comprehensive step components mapping with normalized keys
@@ -180,7 +182,8 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
   isOpen,
   onClose,
   tenantId,
-  workflowId: initialWorkflowId
+  workflowId: initialWorkflowId,
+  initialStepNumber
 }) => {
   const { t } = useTranslation('admin');
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
@@ -247,17 +250,24 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
     setStepData({});
     setSaveError(null);
     positionedWorkflowRef.current = null;
-  }, [tenantId, initialWorkflowId]);
+  }, [isOpen, tenantId, initialWorkflowId, initialStepNumber]);
 
-  // Open the wizard on the first step that is not done yet, once per workflow.
+  // Open the wizard on the asked step, else on the first step that is not done yet; once per opening.
   useEffect(() => {
     if (!workflow?.id || transformedSteps.length === 0) return;
     if (positionedWorkflowRef.current === workflow.id) return;
     positionedWorkflowRef.current = workflow.id;
 
+    const asked = initialStepNumber
+      ? transformedSteps.findIndex(s => s.dbStepNumber === initialStepNumber)
+      : -1;
+    if (asked !== -1) {
+      setCurrentStepIndex(asked);
+      return;
+    }
     const firstOpen = transformedSteps.findIndex(s => s.status !== 'completed' && s.status !== 'skipped');
     setCurrentStepIndex(firstOpen === -1 ? transformedSteps.length - 1 : firstOpen);
-  }, [workflow?.id, transformedSteps]);
+  }, [workflow?.id, transformedSteps, initialStepNumber]);
 
   // Only finished steps count. A step that is merely open is not progress.
   const doneCount = useMemo(
@@ -277,12 +287,6 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
   const currentStepFormData = useMemo(
     () => ({ ...(currentStep?.savedData || {}), ...(currentStep ? stepData[currentStep.id] || {} : {}) }),
     [currentStep, stepData]
-  );
-
-  // The steps before the open one, for the final review.
-  const previousSteps = useMemo(
-    () => (currentStep ? steps.filter(s => s.step_number < currentStep.dbStepNumber) : []),
-    [steps, currentStep]
   );
 
   const handleStepComplete = useCallback(async (data?: any) => {
@@ -498,12 +502,18 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
                           {step.description}
                         </p>
                       )}
-                      <Badge
-                        variant={step.status === 'completed' ? 'default' : step.status === 'skipped' ? 'secondary' : 'outline'}
-                        className="text-xs mt-2"
-                      >
-                        {t(`tenantOnboarding.status.${step.status}`, { defaultValue: step.status.replace(/_/g, ' ') })}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-1 mt-2">
+                        <Badge
+                          variant={step.status === 'completed' ? 'default' : step.status === 'skipped' ? 'secondary' : 'outline'}
+                          className="text-xs"
+                        >
+                          {t(`tenantOnboarding.status.${step.status}`, { defaultValue: step.status.replace(/_/g, ' ') })}
+                        </Badge>
+                        {/* Required steps are needed to activate the tenant; optional ones never block. */}
+                        <Badge variant={step.isRequired ? 'secondary' : 'outline'} className="text-xs">
+                          {step.isRequired ? t('tenantOnboarding.required') : t('tenantOnboarding.optional')}
+                        </Badge>
+                      </div>
                     </div>
                   </div>
                 </button>
@@ -533,7 +543,6 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
                       onDataChange={handleDataChange}
                       helpText={currentStep.helpText}
                       tenantInfo={tenantInfo}
-                      previousSteps={previousSteps}
                     />
                   ) : (
                     <div className="text-center py-12">

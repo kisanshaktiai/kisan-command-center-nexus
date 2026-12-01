@@ -629,10 +629,52 @@
       "saveFailed": "Company profile was not saved",
       "emailReadOnly": "The owner's login e-mail. It is not changed from this step."
     },
-    "review": {
-      "stepsTitle": "Onboarding steps",
-      "stepsDone": "All required steps before this one are completed",
-      "stepsOpen": "Not completed yet: {{steps}}"
+    "required": "Required",
+    "optional": "Optional",
+    "openStep": "Open step",
+    "activation": {
+      "intro": "The tenant becomes active when Company Profile, Billing Plan and Feature Selection are saved. The other steps can be finished later.",
+      "loading": "Checking what is saved…",
+      "loadFailed": "Could not load the go-live check",
+      "requiredTitle": "Needed to activate",
+      "requiredDescription": "These are checked again by the server when you press Go Live.",
+      "optionalTitle": "Can be finished later",
+      "optionalDescription": "These never block activation.",
+      "stepSaved": "Saved",
+      "stepNotSaved": "Not saved yet. Open this step and save it.",
+      "neededToActivate": "Needed before the tenant can be activated",
+      "requiredCount": "Needed to activate: {{done}} of {{total}} saved",
+      "ready": "Everything needed is saved. The tenant can go live.",
+      "notReadyHint": "Save the items above to go live.",
+      "goLive": "Go Live",
+      "activating": "Activating…",
+      "activated": "The tenant is now active",
+      "failed": "The tenant was not activated",
+      "notReady": "Not ready to activate. Not saved yet:",
+      "badgeDone": "Done",
+      "editStatusLocked": "A trial tenant becomes active from Tenant Onboarding (Go Live), after Company Profile, Billing Plan and Feature Selection are saved.",
+      "missing": {
+        "company_profile": "Company profile",
+        "billing_plan": "Billing plan",
+        "feature_selection": "Feature selection",
+        "plan": "Billing plan is not set on the tenant",
+        "features": "Features are not saved for this tenant",
+        "onboarding_not_started": "Onboarding has not been started",
+        "tenant_not_found": "Tenant not found"
+      },
+      "codes": {
+        "TENANT_SUSPENDED": "This tenant is suspended. Use Reactivate on the tenant list.",
+        "TENANT_CLOSED": "This tenant is cancelled or archived.",
+        "TENANT_NOT_FOUND": "Tenant not found."
+      },
+      "optional": {
+        "brandingTitle": "Branding",
+        "brandingDescription": "Logo, colours and app name",
+        "domainTitle": "Domain",
+        "domainDescription": "Own domain verified",
+        "usersTitle": "Team",
+        "usersDescription": "Team members invited"
+      }
     }
   }
 }
