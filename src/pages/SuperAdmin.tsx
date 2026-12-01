@@ -11,6 +11,7 @@ import TenantOnboarding from './super-admin/TenantOnboarding';
 import AdminUserManagement from './super-admin/AdminUserManagement';
 import BillingManagement from './super-admin/BillingManagement';
 import SubscriptionManagement from './super-admin/SubscriptionManagement';
+import TenantPlanFeatures from './super-admin/TenantPlanFeatures';
 import ActivationCodes from './super-admin/ActivationCodes';
 import PlatformMonitoring from './super-admin/PlatformMonitoring';
 import FeatureFlags from './super-admin/FeatureFlags';
@@ -126,6 +127,7 @@ const SuperAdmin = () => {
             <Route path="/admin-user-management" element={guard("/admin-user-management", <AdminUserManagement />)} />
             <Route path="/billing-management" element={guard("/billing-management", <BillingManagement />)} />
             <Route path="/subscription-management" element={guard("/subscription-management", <SubscriptionManagement />)} />
+            <Route path="/plan-features" element={guard("/plan-features", <TenantPlanFeatures />)} />
             <Route path="/activation-codes" element={guard("/activation-codes", <ActivationCodes />)} />
             <Route path="/platform-monitoring" element={guard("/platform-monitoring", <PlatformMonitoring />)} />
             <Route path="/feature-flags" element={guard("/feature-flags", <FeatureFlags />)} />

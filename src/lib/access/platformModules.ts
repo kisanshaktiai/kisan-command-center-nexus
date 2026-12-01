@@ -49,7 +49,7 @@ export function moduleForRoute(pathname: string): PlatformModule {
   if (path.startsWith('/governance')) return 'governance';
   if (path.startsWith('/master-companies') || path.startsWith('/master-products') || path.startsWith('/product-categories')) return 'master_data';
   if (path.startsWith('/ndvi-data-status')) return 'satellite';
-  if (path.startsWith('/billing-management') || path.startsWith('/subscription-management') || path.startsWith('/activation-codes')) return 'billing';
+  if (path.startsWith('/billing-management') || path.startsWith('/subscription-management') || path.startsWith('/plan-features') || path.startsWith('/activation-codes')) return 'billing';
   if (
     path.startsWith('/feature-flags') || path.startsWith('/white-label') ||
     path.startsWith('/master-themes') || path.startsWith('/tenant-themes')

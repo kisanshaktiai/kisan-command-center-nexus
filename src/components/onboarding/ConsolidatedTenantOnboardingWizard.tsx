@@ -8,6 +8,7 @@ import { CompanyProfileStep } from './steps/CompanyProfileStep';
 import { EnhancedBrandingStep } from './steps/EnhancedBrandingStep';
 import { EnhancedUsersRolesStep } from './steps/EnhancedUsersRolesStep';
 import { BillingPlanStep } from './steps/BillingPlanStep';
+import { FeatureSelectionStep } from './steps/FeatureSelectionStep';
 import { DomainWhitelabelStep } from './steps/DomainWhitelabelStep';
 import { ReviewGoLiveStep } from './steps/ReviewGoLiveStep';
 import { useSimpleTenantData } from '@/hooks/useSimpleTenantData';
@@ -53,6 +54,11 @@ const STEP_COMPONENTS: Record<string, React.ComponentType<any>> = {
   'enhanced-users-roles': EnhancedUsersRolesStep,
   'enhanced_users_roles': EnhancedUsersRolesStep,
   
+  // Feature selection (tenant features from the plan, adjusted per tenant)
+  'feature_selection': FeatureSelectionStep,
+  'feature-selection': FeatureSelectionStep,
+  'features': FeatureSelectionStep,
+
   // Billing variations
   'billing': BillingPlanStep,
   'billing-plan': BillingPlanStep,

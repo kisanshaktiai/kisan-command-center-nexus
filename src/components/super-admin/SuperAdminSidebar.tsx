@@ -115,6 +115,7 @@ const navigationItems = [
     title: 'Billing & Revenue',
     items: [
       { title: 'Subscription Management', tab: 'subscription-management', route: '/super-admin/subscription-management', icon: DollarSign },
+      { title: 'Plan Features', tab: 'plan-features', route: '/super-admin/plan-features', icon: DollarSign },
       { title: 'Activation Codes', tab: 'activation-codes', route: '/super-admin/activation-codes', icon: QrCode },
       { title: 'Billing Management', tab: 'billing-management', route: '/super-admin/billing-management', icon: CreditCard },
     ]

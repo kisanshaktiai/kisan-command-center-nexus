@@ -513,5 +513,70 @@
       "billing": "Billing and revenue",
       "configuration": "Configuration and white label"
     }
+  },
+  "tenantFeatures": {
+    "title": "Feature selection",
+    "description": "Features start from the tenant's plan. Tick or untick to fit this tenant.",
+    "plan": "Plan: {{plan}}",
+    "resetToPlan": "Reset to plan",
+    "inPlan": "In plan",
+    "addOn": "Add-on",
+    "loading": "Loading features…",
+    "loadFailed": "Could not load features: {{message}}",
+    "noPlan": "Choose the billing plan first; features follow the plan.",
+    "saved": "Features saved",
+    "saveFailed": "Could not save features",
+    "saving": "Saving…",
+    "saveAndContinue": "Save and continue",
+    "whiteLabel": {
+      "title": "White label",
+      "description": "Sold on top of any plan.",
+      "levels": {
+        "none": "None: platform branding and the common app",
+        "branding": "Branding: tenant logo, colours and a catalogue theme",
+        "full": "Full: own app name, custom domain and branded e-mails"
+      }
+    },
+    "groups": {
+      "core": "Core",
+      "agri": "Farm intelligence",
+      "analytics": "Analytics",
+      "commerce": "Commerce",
+      "integration": "Integrations",
+      "communication": "Communication add-ons",
+      "other": "Other"
+    },
+    "labels": {
+      "farmer_management": "Farmer management",
+      "mobile_app": "Mobile app",
+      "ai_chat": "AI chat",
+      "weather_forecast": "Weather forecast",
+      "marketplace": "Marketplace",
+      "community_forum": "Community forum",
+      "soil_testing": "Soil testing",
+      "satellite_imagery": "Satellite imagery (NDVI)",
+      "iot_integration": "IoT integration",
+      "drone_monitoring": "Drone monitoring",
+      "basic_analytics": "Basic analytics",
+      "advanced_analytics": "Advanced analytics",
+      "predictive_analytics": "Predictive analytics",
+      "custom_reports": "Custom reports",
+      "ecommerce": "E-commerce",
+      "inventory_management": "Inventory management",
+      "payment_gateway": "Payment gateway",
+      "logistics_tracking": "Logistics tracking",
+      "promo_enabled": "Promotions and campaigns",
+      "api_access": "API access",
+      "webhook_support": "Webhooks",
+      "third_party_integrations": "Third-party integrations",
+      "sms_notifications": "SMS notifications",
+      "whatsapp_integration": "WhatsApp integration",
+      "voice_calls": "Voice calls"
+    },
+    "matrix": {
+      "title": "Plan features",
+      "description": "What each tenant plan includes by default. Onboarding starts from this and can be adjusted per tenant.",
+      "feature": "Feature"
+    }
   }
 }

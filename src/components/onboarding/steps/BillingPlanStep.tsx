@@ -88,12 +88,22 @@ export const BillingPlanStep: React.FC<BillingPlanStepProps> = ({
         return;
       }
 
+      // Keep what is already stored in the tenant's metadata (created_via,
+      // correlation_id, ...); before, this update replaced it all.
+      const { data: current, error: readError } = await supabase
+        .from('tenants')
+        .select('metadata')
+        .eq('id', tenantId)
+        .single();
+      if (readError) throw readError;
+
       // Update tenant with selected plan
       const { error } = await supabase
         .from('tenants')
         .update({
           subscription_plan: selectedPlan,
           metadata: {
+            ...((current?.metadata as Record<string, unknown>) || {}),
             ...data,
             billingSetup: true,
             billingInterval,
