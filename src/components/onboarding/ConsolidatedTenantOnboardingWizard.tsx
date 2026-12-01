@@ -443,6 +443,29 @@ export const ConsolidatedTenantOnboardingWizard: React.FC<ConsolidatedTenantOnbo
     );
   }
 
+  // A cancelled (replaced by Restart) or completed workflow is history: no step forms.
+  if (workflow?.status === 'cancelled' || workflow?.status === 'completed') {
+    return (
+      <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t('tenantOnboarding.closedTitle')}</DialogTitle>
+            <DialogDescription>
+              {workflow.status === 'cancelled'
+                ? t('tenantOnboarding.closedCancelled')
+                : t('tenantOnboarding.closedCompleted')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={onClose}>
+              {t('tenantOnboarding.close')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   const currentIsDone = currentStep?.status === 'completed' || currentStep?.status === 'skipped';
   const isLastStep = safeIndex === transformedSteps.length - 1;
 

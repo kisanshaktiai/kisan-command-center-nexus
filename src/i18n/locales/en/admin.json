@@ -614,7 +614,8 @@
       "in_progress": "In progress",
       "completed": "Completed",
       "skipped": "Skipped",
-      "failed": "Failed"
+      "failed": "Failed",
+      "cancelled": "Cancelled"
     },
     "steps": {
       "company_profile": "Company profile",
@@ -675,6 +676,19 @@
         "usersTitle": "Team",
         "usersDescription": "Team members invited"
       }
+    },
+    "closedTitle": "This onboarding is closed",
+    "closedCancelled": "This workflow was replaced by a restart. It is kept as history and cannot be changed.",
+    "closedCompleted": "This tenant's onboarding is completed. Its steps are kept as history and cannot be changed.",
+    "page": {
+      "tabActive": "Active ({{count}})",
+      "tabCompleted": "Completed ({{count}})",
+      "tabCancelled": "Cancelled ({{count}})",
+      "cancelledHint": "Workflows replaced by Restart. They are kept as history and cannot be opened or changed.",
+      "startedOn": "Started {{date}}",
+      "alreadyOnboarded": "This tenant has already completed onboarding. Nothing to do here.",
+      "noTenantsToStart": "No tenant needs onboarding",
+      "noTenantsToStartHint": "Onboarded tenants are not listed, and a tenant with an open workflow is continued from its card."
     }
   }
 }

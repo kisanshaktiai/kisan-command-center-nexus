@@ -57,6 +57,39 @@ const handler = async (req: Request): Promise<Response> => {
       throw new Error('Onboarding step not found');
     }
 
+    // A cancelled workflow (replaced by Restart) or a completed one (tenant activated) is
+    // closed: its steps are history and saving them would change the tenant again.
+    const { data: workflow, error: workflowError } = await supabase
+      .from('onboarding_workflows')
+      .select('status')
+      .eq('id', currentStep.workflow_id)
+      .single();
+
+    if (workflowError || !workflow) {
+      console.error('Workflow not found:', workflowError);
+      throw new Error('Onboarding workflow not found');
+    }
+
+    if (workflow.status === 'cancelled' || workflow.status === 'completed') {
+      // Nothing to change: e.g. the Go Live step, which activate_tenant already completed.
+      if (workflow.status === 'completed' && currentStep.step_status === newStatus) {
+        return new Response(
+          JSON.stringify({ success: true, step: currentStep, unchanged: true }),
+          { status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          success: false,
+          code: 'WORKFLOW_CLOSED',
+          error: workflow.status === 'cancelled'
+            ? 'This onboarding was replaced by a restart; its steps cannot be changed.'
+            : 'This onboarding is completed; its steps cannot be changed.'
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+
     // Update the step
     const { data: updatedStep, error: updateError } = await supabase
       .from('onboarding_steps')

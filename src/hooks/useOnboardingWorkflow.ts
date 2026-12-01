@@ -20,6 +20,19 @@ interface OnboardingStep {
   step_data: any;
 }
 
+// An edge function answers a refusal with a JSON body ({ error, code }); this returns its
+// reason instead of the bare "non-2xx status code" message.
+export const functionErrorReason = async (error: any): Promise<string> => {
+  let reason: unknown = error?.message;
+  try {
+    const body = await error?.context?.json?.();
+    reason = body?.error?.message || body?.error || body?.message || reason;
+  } catch {
+    // body was not JSON: keep the transport message
+  }
+  return typeof reason === 'string' && reason ? reason : String(error?.message || error);
+};
+
 interface UseOnboardingWorkflowOptions {
   tenantId: string;
   workflowId?: string;
@@ -44,7 +57,7 @@ export const useOnboardingWorkflow = ({
       });
 
       if (error) {
-        throw new Error(`Failed to create workflow: ${error.message}`);
+        throw new Error(await functionErrorReason(error));
       }
 
       if (data?.success) {
@@ -171,15 +184,7 @@ export const useOnboardingWorkflow = ({
       });
 
       if (error) {
-        // The function answers a failure with a JSON body; show its reason, not only the HTTP status.
-        let reason = error.message;
-        try {
-          const body = await (error as any)?.context?.json?.();
-          reason = body?.error?.message || body?.error || body?.message || reason;
-        } catch {
-          // body was not JSON: keep the transport message
-        }
-        throw new Error(typeof reason === 'string' ? reason : error.message);
+        throw new Error(await functionErrorReason(error));
       }
 
       if (!data?.success) {
