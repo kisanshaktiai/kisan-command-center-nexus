@@ -2,8 +2,13 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import { useSearchParams } from 'react-router-dom';
+import {
+  EMPTY_FILTERS, PAGE_SIZES, cropNames, filterProducts, normalizePageSize, paginate,
+  type ProductFilters,
+} from '@/lib/masterProductFilters';
 import { 
-  Plus, Search, Filter, Package, Edit, Trash2, Star, Shield, Leaf, 
+  Plus, Search, X, ChevronsLeft, ChevronsRight, Package, Edit, Trash2, Star, Shield, Leaf, 
   ChevronRight, ChevronLeft, Check, FileText, Image as ImageIcon,
   AlertCircle, Sparkles, TrendingUp, Clock, DollarSign, Video, Store
 } from 'lucide-react';
@@ -81,14 +86,42 @@ const FORM_STEPS = [
 ];
 
 export default function MasterProducts() {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [productTypeFilter, setProductTypeFilter] = useState<string>('all');
+  // Filters, page and page size live in the URL so they survive reloads and can be shared.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters: ProductFilters = useMemo(() => ({
+    search: searchParams.get('q') ?? '',
+    content: searchParams.get('content') ?? '',
+    status: searchParams.get('status') ?? 'all',
+    type: searchParams.get('type') ?? 'all',
+    company: searchParams.get('company') ?? 'all',
+    category: searchParams.get('category') ?? 'all',
+    crop: searchParams.get('crop') ?? 'all',
+    safety: searchParams.get('safety') ?? 'all',
+    highlight: searchParams.get('highlight') ?? 'all',
+  }), [searchParams]);
+  const pageSize = normalizePageSize(searchParams.get('size'));
+  const requestedPage = Number(searchParams.get('page')) || 1;
+
+  const setParam = (key: string, value: string, keepPage = false) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (!value || value === 'all') next.delete(key); else next.set(key, value);
+      if (!keepPage) next.delete('page');
+      return next;
+    }, { replace: true });
+  };
+  const FILTER_KEYS = ['q', 'content', 'status', 'type', 'company', 'category', 'crop', 'safety', 'highlight'];
+  const activeFilterCount = FILTER_KEYS.filter((k) => searchParams.get(k)).length;
+  const clearFilters = () => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      [...FILTER_KEYS, 'page'].forEach((k) => next.delete(k));
+      return next;
+    }, { replace: true });
+  };
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<MasterProduct | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState<number | 'all'>(10);
   const [currentStep, setCurrentStep] = useState(1);
   const [offeringsVariety, setOfferingsVariety] = useState<{ id: string; name: string } | null>(null);
   const [duplicateAcknowledged, setDuplicateAcknowledged] = useState(false);
@@ -190,49 +223,57 @@ export default function MasterProducts() {
     },
   });
 
-  // Fetch master products
-  const { data: products, isLoading } = useQuery({
-    queryKey: ['master-products', statusFilter, productTypeFilter, searchTerm],
+  // Fetch the whole catalog once (in batches, past the 1000-row API cap); filters run in the browser.
+  const { data: allProducts, isLoading, isError, error: loadError } = useQuery({
+    queryKey: ['master-products'],
     queryFn: async () => {
-      let query = supabase
-        .from('master_products')
-        .select(`
-          *,
-          company:master_companies!master_products_company_id_fkey(id, name),
-          category:master_product_categories(id, name)
-        `)
-        .order('created_at', { ascending: false });
-
-      if (statusFilter !== 'all') {
-        query = query.eq('status', statusFilter);
+      const BATCH = 1000;
+      const rows: MasterProduct[] = [];
+      for (let from = 0; ; from += BATCH) {
+        const { data, error } = await supabase
+          .from('master_products')
+          .select(`
+            *,
+            company:master_companies!master_products_company_id_fkey(id, name),
+            category:master_product_categories(id, name)
+          `)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, from + BATCH - 1);
+        if (error) throw error;
+        rows.push(...((data ?? []) as unknown as MasterProduct[]));
+        if (!data || data.length < BATCH) break;
       }
-
-      if (productTypeFilter !== 'all') {
-        query = query.eq('product_type', productTypeFilter);
-      }
-
-      if (searchTerm) {
-        query = query.or(`name.ilike.%${searchTerm}%,sku.ilike.%${searchTerm}%,brand.ilike.%${searchTerm}%`);
-      }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      return data as MasterProduct[];
+      return rows;
     },
   });
 
-  // Paginated products
-  const paginatedProducts = useMemo(() => {
-    if (!products) return [];
-    if (itemsPerPage === 'all') {
-      return products;
-    }
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return products.slice(startIndex, endIndex);
-  }, [products, currentPage, itemsPerPage]);
+  const products = useMemo(
+    () => (allProducts ? filterProducts(allProducts, filters) : undefined),
+    [allProducts, filters]
+  );
 
-  const totalPages = itemsPerPage === 'all' ? 1 : Math.ceil((products?.length || 0) / itemsPerPage);
+  // Filter choices come from the catalog itself, so every option has at least one product.
+  const filterOptions = useMemo(() => {
+    const companyMap = new Map<string, string>();
+    const categoryMap = new Map<string, string>();
+    const cropMap = new Map<string, string>();
+    for (const p of allProducts ?? []) {
+      if (p.company_id) companyMap.set(p.company_id, p.company?.name || 'Unknown company');
+      if (p.category_id) categoryMap.set(p.category_id, p.category?.name || 'Unknown category');
+      for (const c of cropNames(p)) {
+        const key = c.toLowerCase();
+        if (!cropMap.has(key)) cropMap.set(key, c.charAt(0).toUpperCase() + c.slice(1).toLowerCase());
+      }
+    }
+    const sorted = (m: Map<string, string>) =>
+      [...m.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+    return { companies: sorted(companyMap), categories: sorted(categoryMap), crops: sorted(cropMap) };
+  }, [allProducts]);
+
+  const pageInfo = useMemo(() => paginate(products ?? [], requestedPage, pageSize), [products, requestedPage, pageSize]);
+  const paginatedProducts = pageInfo.rows;
+  const goToPage = (page: number) => setParam('page', page <= 1 ? '' : String(page), true);
 
   // Add product mutation
   const addProductMutation = useMutation({
@@ -585,30 +626,51 @@ export default function MasterProducts() {
           <CardTitle className="text-lg">Filters</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
               <Input
-                placeholder="Search products..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                aria-label="Search by name, SKU or brand"
+                placeholder="Search name, SKU or brand..."
+                value={filters.search}
+                onChange={(e) => setParam('q', e.target.value)}
                 className="pl-10"
               />
             </div>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger>
-                <SelectValue placeholder="Filter by status" />
+            <div className="relative">
+              <Leaf className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
+              <Input
+                aria-label="Filter by product content"
+                placeholder="Content / active ingredient..."
+                value={filters.content}
+                onChange={(e) => setParam('content', e.target.value)}
+                className="pl-10"
+              />
+            </div>
+            <Select value={filters.company} onValueChange={(v) => setParam('company', v)}>
+              <SelectTrigger aria-label="Filter by company">
+                <SelectValue placeholder="Filter by company" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="active">Active</SelectItem>
-                <SelectItem value="inactive">Inactive</SelectItem>
-                <SelectItem value="pending_approval">Pending Approval</SelectItem>
-                <SelectItem value="discontinued">Discontinued</SelectItem>
+                <SelectItem value="all">All Companies</SelectItem>
+                {filterOptions.companies.map((c) => (
+                  <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
-            <Select value={productTypeFilter} onValueChange={setProductTypeFilter}>
-              <SelectTrigger>
+            <Select value={filters.category} onValueChange={(v) => setParam('category', v)}>
+              <SelectTrigger aria-label="Filter by category">
+                <SelectValue placeholder="Filter by category" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Categories</SelectItem>
+                {filterOptions.categories.map((c) => (
+                  <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={filters.type} onValueChange={(v) => setParam('type', v)}>
+              <SelectTrigger aria-label="Filter by type">
                 <SelectValue placeholder="Filter by type" />
               </SelectTrigger>
               <SelectContent>
@@ -622,9 +684,61 @@ export default function MasterProducts() {
                 <SelectItem value="other">Other</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" className="w-full gap-2">
-              <Filter className="h-4 w-4" />
-              More Filters
+            <Select value={filters.status} onValueChange={(v) => setParam('status', v)}>
+              <SelectTrigger aria-label="Filter by status">
+                <SelectValue placeholder="Filter by status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="inactive">Inactive</SelectItem>
+                <SelectItem value="pending_approval">Pending Approval</SelectItem>
+                <SelectItem value="discontinued">Discontinued</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={filters.crop} onValueChange={(v) => setParam('crop', v)}>
+              <SelectTrigger aria-label="Filter by crop">
+                <SelectValue placeholder="Filter by crop" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Crops</SelectItem>
+                {filterOptions.crops.map((c) => (
+                  <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={filters.safety} onValueChange={(v) => setParam('safety', v)}>
+              <SelectTrigger aria-label="Filter by safety level">
+                <SelectValue placeholder="Filter by safety" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Safety Levels</SelectItem>
+                <SelectItem value="low">Low Risk</SelectItem>
+                <SelectItem value="moderate">Moderate Risk</SelectItem>
+                <SelectItem value="high">High Risk</SelectItem>
+                <SelectItem value="very_high">Very High Risk</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={filters.highlight} onValueChange={(v) => setParam('highlight', v)}>
+              <SelectTrigger aria-label="Filter by highlight">
+                <SelectValue placeholder="Filter by highlight" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Products</SelectItem>
+                <SelectItem value="organic">Organic certified</SelectItem>
+                <SelectItem value="ai">AI recommendable</SelectItem>
+                <SelectItem value="featured">Featured</SelectItem>
+                <SelectItem value="bestseller">Bestseller</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              variant="outline"
+              className="w-full gap-2"
+              onClick={clearFilters}
+              disabled={activeFilterCount === 0}
+            >
+              <X className="h-4 w-4" />
+              Clear filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </Button>
           </div>
         </CardContent>
@@ -641,6 +755,12 @@ export default function MasterProducts() {
               <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
               <p className="mt-4 text-muted-foreground">Loading products...</p>
             </div>
+          ) : isError ? (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertTitle>Could not load products</AlertTitle>
+              <AlertDescription>{(loadError as Error)?.message || 'Please try again.'}</AlertDescription>
+            </Alert>
           ) : paginatedProducts && paginatedProducts.length > 0 ? (
             <div className="overflow-x-auto">
               <Table>
@@ -780,6 +900,55 @@ export default function MasterProducts() {
                   ))}
                 </TableBody>
               </Table>
+              <div className="flex flex-col gap-3 border-t pt-4 mt-2 md:flex-row md:items-center md:justify-between">
+                <p className="text-sm text-muted-foreground">
+                  Showing {pageInfo.from}–{pageInfo.to} of {pageInfo.total} records
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-muted-foreground">Records per page</span>
+                    <Select value={String(pageSize)} onValueChange={(v) => setParam('size', v)}>
+                      <SelectTrigger aria-label="Records per page" className="w-[84px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PAGE_SIZES.map((n) => (
+                          <SelectItem key={n} value={String(n)}>{n}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <span className="text-sm text-muted-foreground">
+                    Page {pageInfo.page} of {pageInfo.totalPages}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <Button variant="outline" size="icon" aria-label="First page" disabled={pageInfo.page <= 1} onClick={() => goToPage(1)}>
+                      <ChevronsLeft className="h-4 w-4" />
+                    </Button>
+                    <Button variant="outline" size="sm" className="gap-1" disabled={pageInfo.page <= 1} onClick={() => goToPage(pageInfo.page - 1)}>
+                      <ChevronLeft className="h-4 w-4" />
+                      Previous
+                    </Button>
+                    <Button variant="outline" size="sm" className="gap-1" disabled={pageInfo.page >= pageInfo.totalPages} onClick={() => goToPage(pageInfo.page + 1)}>
+                      Next
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                    <Button variant="outline" size="icon" aria-label="Last page" disabled={pageInfo.page >= pageInfo.totalPages} onClick={() => goToPage(pageInfo.totalPages)}>
+                      <ChevronsRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : activeFilterCount > 0 ? (
+            <div className="text-center py-12">
+              <Package className="h-12 w-12 text-muted-foreground/50 mx-auto mb-4" />
+              <h3 className="text-lg font-semibold mb-2">No products match these filters</h3>
+              <p className="text-muted-foreground mb-4">Try removing a filter to see more products.</p>
+              <Button variant="outline" onClick={clearFilters}>
+                <X className="mr-2 h-4 w-4" />
+                Clear filters
+              </Button>
             </div>
           ) : (
             <div className="text-center py-12">
