@@ -1,0 +1,128 @@
+[
+ {
+  "sku": "DHANUKA-MARKAR-SUPER",
+  "brand": "Markar Super",
+  "source_page": "https://www.dhanuka.com/insecticides/markar-super",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773127415792-Markar%20Super.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-markar-super.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-MARKAR",
+  "brand": "Markar",
+  "source_page": "https://www.dhanuka.com/insecticides/markar",
+  "source_image_url": "https://api.dhanuka.com/images/2025/6/1749883674533-marker.png",
+  "storage_path": "products/dhanuka-agritech/dhanuka-markar.png",
+  "width": 500,
+  "height": 500
+ },
+ {
+  "sku": "DHANUKA-AAATANK",
+  "brand": "Aaatank",
+  "source_page": "https://www.dhanuka.com/insecticides/aaatank",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773207665593-AAAtank.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-aaatank.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-MIYAKO",
+  "brand": "Miyako",
+  "source_page": "https://www.dhanuka.com/insecticides/miyako",
+  "source_image_url": "https://api.dhanuka.com/images/2026/5/1778047067696-miyako.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-miyako.webp",
+  "width": 1100,
+  "height": 1100
+ },
+ {
+  "sku": "DHANUKA-LANEVO",
+  "brand": "Lanevo",
+  "source_page": "https://www.dhanuka.com/insecticides/lanevo",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773209565953-Lnevo.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-lanevo.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-ZAPAC",
+  "brand": "Zapac",
+  "source_page": "https://www.dhanuka.com/insecticides/zapac",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773209791631-Zapac.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-zapac.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-RIPPLE",
+  "brand": "Ripple",
+  "source_page": "https://www.dhanuka.com/insecticides/ripple",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1772888228759-Ripple.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-ripple.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-JACKAL",
+  "brand": "Jackal",
+  "source_page": "https://www.dhanuka.com/insecticides/jackal",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773209478372-Jackal.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-jackal.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-DHANPREET",
+  "brand": "Dhanpreet",
+  "source_page": "https://www.dhanuka.com/insecticides/dhanpreet",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773209295977-DhanPreet.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-dhanpreet.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-MEDIA",
+  "brand": "Media",
+  "source_page": "https://www.dhanuka.com/insecticides/media",
+  "source_image_url": "https://api.dhanuka.com/images/2026/5/1778047216622-media.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-media.webp",
+  "width": 1100,
+  "height": 1100
+ },
+ {
+  "sku": "DHANUKA-MORTAR",
+  "brand": "Mortar",
+  "source_page": "https://www.dhanuka.com/insecticides/mortar",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773127718482-Mortar.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-mortar.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-FAX-SC",
+  "brand": "Fax SC",
+  "source_page": "https://www.dhanuka.com/insecticides/fax-sc",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773127078321-Fax%20SC.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-fax-sc.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-AD-FYRE",
+  "brand": "Ad-fyre",
+  "source_page": "https://www.dhanuka.com/insecticides/ad-fyre",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773207701755-Ad-Fyre.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-ad-fyre.webp",
+  "width": 700,
+  "height": 700
+ },
+ {
+  "sku": "DHANUKA-PAGER",
+  "brand": "Pager",
+  "source_page": "https://www.dhanuka.com/insecticide/pager",
+  "source_image_url": "https://api.dhanuka.com/images/2026/3/1773209701819-Pager.webp",
+  "storage_path": "products/dhanuka-agritech/dhanuka-pager.webp",
+  "width": 700,
+  "height": 700
+ }
+]

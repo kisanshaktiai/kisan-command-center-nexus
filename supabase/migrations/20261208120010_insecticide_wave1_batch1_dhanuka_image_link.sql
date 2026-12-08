@@ -1,5 +1,5 @@
 -- 20261208120010_insecticide_wave1_batch1_dhanuka_image_link.sql
--- Run ONLY after the upload script has put the images in the product-images bucket.
+-- Run ONLY after the images are in the product-images bucket (catalogue-image-import edge function, or the upload script).
 -- Sets master_products.images in the shape the admin panel writes (ProductImageUpload.tsx) and the AI chat reads (market-product-lookup.ts).
 -- A product is linked only if its file really exists in storage.objects, and only if it has no images yet. Safe to run twice.
 UPDATE public.master_products mp
@@ -13,7 +13,7 @@ SET images = jsonb_build_array(jsonb_build_object(
       'is_primary', true, 'display_order', 0, 'alt_text', v.alt_text))
 FROM (VALUES
   ('DHANUKA-MARKAR-SUPER', 'products/dhanuka-agritech/dhanuka-markar-super.webp', 700, 700, 'Markar Super pack'),
-  ('DHANUKA-MARKAR', 'products/dhanuka-agritech/dhanuka-markar.webp', 500, 500, 'Markar pack'),
+  ('DHANUKA-MARKAR', 'products/dhanuka-agritech/dhanuka-markar.png', 500, 500, 'Markar pack'),
   ('DHANUKA-AAATANK', 'products/dhanuka-agritech/dhanuka-aaatank.webp', 700, 700, 'Aaatank pack'),
   ('DHANUKA-MIYAKO', 'products/dhanuka-agritech/dhanuka-miyako.webp', 1100, 1100, 'Miyako pack'),
   ('DHANUKA-LANEVO', 'products/dhanuka-agritech/dhanuka-lanevo.webp', 700, 700, 'Lanevo pack'),
