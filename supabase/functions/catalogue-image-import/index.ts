@@ -11,6 +11,7 @@
  * images afterwards with its own reviewed SQL (join on storage.objects by path).
  *
  * Body: { "items": [ { "source_url": "https://...", "storage_path": "products/<company>/<file>.webp" } ] }
+ *   or, per item, { "image_base64": "<base64 of a WebP, PNG or JPEG>", "storage_path": "..." } in place of source_url.
  * Limits: max 50 items per call; path must sit under products/<company-slug>/ and end in .webp;
  * the source must be a WebP, PNG or JPEG of at most 5 MB (the bucket's limit).
  *
@@ -23,6 +24,11 @@
  * The function itself never decodes pixels (v3's in-function decoding hit the worker resource
  * limit on large PNGs). Each result reports the stored width and height, read from the WebP header,
  * which the batch link SQL writes into master_products.images.
+ *
+ * v7 (2026-12-10): an item may carry the image bytes as image_base64 instead of source_url, for
+ * official images that cannot be fetched by URL (a manufacturer site that refuses non-browser
+ * requests, or pack photos taken from the manufacturer's PDF catalogue). The bytes go through the
+ * same checks as a download: size limit, type sniffed from the file's own first bytes, WebP conversion.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -79,6 +85,20 @@ function webpSize(b: Uint8Array): { width: number; height: number } | null {
   return null;
 }
 
+/** Decode standard base64; null if it is not valid base64 or would exceed the size limit. */
+function decodeBase64(s: string): Uint8Array | null {
+  const clean = s.replace(/\s+/g, '');
+  if (clean.length === 0 || clean.length > Math.ceil(MAX_SOURCE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) return null;
+  try {
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
@@ -109,23 +129,33 @@ Deno.serve(async (req: Request) => {
   const results: Array<Record<string, unknown>> = [];
   for (const item of items) {
     const sourceUrl = typeof item?.source_url === 'string' ? item.source_url : '';
+    const imageBase64 = typeof item?.image_base64 === 'string' ? item.image_base64 : '';
     const storagePath = typeof item?.storage_path === 'string' ? item.storage_path : '';
     let stagingPath: string | null = null;
     try {
       if (!PATH_RE.test(storagePath)) throw new Error('storage_path must be products/<company-slug>/<name>.webp');
-      const url = new URL(sourceUrl);
-      if (url.protocol !== 'https:') throw new Error('source_url must be https');
 
-      const res = await fetch(url, {
-        headers: { 'User-Agent': 'KisanShakti catalogue loader' },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!res.ok) throw new Error(`download HTTP ${res.status}`);
-      const source = new Uint8Array(await res.arrayBuffer());
+      let source: Uint8Array;
+      if (imageBase64) {
+        if (sourceUrl) throw new Error('give source_url or image_base64, not both');
+        const decoded = decodeBase64(imageBase64);
+        if (!decoded) throw new Error('image_base64 is not valid base64 of at most 5 MB');
+        source = decoded;
+      } else {
+        const url = new URL(sourceUrl);
+        if (url.protocol !== 'https:') throw new Error('source_url must be https');
+
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'KisanShakti catalogue loader' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) throw new Error(`download HTTP ${res.status}`);
+        source = new Uint8Array(await res.arrayBuffer());
+      }
       if (source.length === 0 || source.length > MAX_SOURCE_BYTES) throw new Error(`source size ${source.length} bytes is outside 1 byte - 5 MB`);
       const sourceType = sniffType(source);
-      if (!sourceType) throw new Error('downloaded file is not a WebP, PNG or JPEG image');
+      if (!sourceType) throw new Error('source file is not a WebP, PNG or JPEG image');
 
       let stored = source;
       let quality: number | null = null;
