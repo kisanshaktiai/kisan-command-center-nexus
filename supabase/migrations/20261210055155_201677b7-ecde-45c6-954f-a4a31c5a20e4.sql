@@ -1,0 +1,1 @@
+ALTER POLICY "features_super_admin_write" ON public.features TO authenticated;
