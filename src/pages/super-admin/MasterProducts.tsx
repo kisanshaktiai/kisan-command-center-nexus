@@ -4,7 +4,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useSearchParams } from 'react-router-dom';
 import {
-  EMPTY_FILTERS, PAGE_SIZES, cropNames, filterProducts, normalizePageSize, paginate,
+  EMPTY_FILTERS, PAGE_SIZES, PRODUCT_TYPE_OPTIONS, PEST_TARGET_TYPES, DISEASE_TARGET_TYPES,
+  productTypeLabel, cropNames, filterProducts, normalizePageSize, paginate,
   type ProductFilters,
 } from '@/lib/masterProductFilters';
 import { 
@@ -675,13 +676,9 @@ export default function MasterProducts() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Types</SelectItem>
-                <SelectItem value="fertilizer">Fertilizer</SelectItem>
-                <SelectItem value="pesticide">Pesticide</SelectItem>
-                <SelectItem value="herbicide">Herbicide</SelectItem>
-                <SelectItem value="fungicide">Fungicide</SelectItem>
-                <SelectItem value="seed">Seed</SelectItem>
-                <SelectItem value="equipment">Equipment</SelectItem>
-                <SelectItem value="other">Other</SelectItem>
+                {PRODUCT_TYPE_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
             <Select value={filters.status} onValueChange={(v) => setParam('status', v)}>
@@ -801,7 +798,7 @@ export default function MasterProducts() {
                         <Badge variant="outline">{product.category?.name || 'N/A'}</Badge>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="secondary">{product.product_type}</Badge>
+                        <Badge variant="secondary">{productTypeLabel(product.product_type)}</Badge>
                       </TableCell>
                       <TableCell>
                         {product.price_per_unit ? (
@@ -1099,13 +1096,9 @@ export default function MasterProducts() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="fertilizer">🌱 Fertilizer</SelectItem>
-                          <SelectItem value="pesticide">🐛 Pesticide</SelectItem>
-                          <SelectItem value="herbicide">🌿 Herbicide</SelectItem>
-                          <SelectItem value="fungicide">🍄 Fungicide</SelectItem>
-                          <SelectItem value="seed">🌾 Seed</SelectItem>
-                          <SelectItem value="equipment">⚙️ Equipment</SelectItem>
-                          <SelectItem value="other">📦 Other</SelectItem>
+                          {PRODUCT_TYPE_OPTIONS.map((o) => (
+                            <SelectItem key={o.value} value={o.value}>{o.icon} {o.label}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </div>
@@ -1353,7 +1346,7 @@ export default function MasterProducts() {
                       />
                     </div>
 
-                    {formData.product_type === 'pesticide' && (
+                    {PEST_TARGET_TYPES.includes(formData.product_type) && (
                       <div className="space-y-2">
                         <Label>Target Pests (comma separated)</Label>
                         <Input
@@ -1367,7 +1360,7 @@ export default function MasterProducts() {
                       </div>
                     )}
 
-                    {formData.product_type === 'fungicide' && (
+                    {DISEASE_TARGET_TYPES.includes(formData.product_type) && (
                       <div className="space-y-2">
                         <Label>Target Diseases (comma separated)</Label>
                         <Input

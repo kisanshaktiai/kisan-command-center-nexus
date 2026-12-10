@@ -1,4 +1,5 @@
 import React from 'react';
+import { productTypeLabel } from '@/lib/masterProductFilters';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -155,7 +156,7 @@ export const ProductQuickView: React.FC<ProductQuickViewProps> = ({
               <div>
                 <p className="text-sm text-muted-foreground">Product Type</p>
                 <Badge variant="outline" className="mt-1">
-                  {product.product_type || 'N/A'}
+                  {product.product_type ? productTypeLabel(product.product_type) : 'N/A'}
                 </Badge>
               </div>
               {product.brand && (

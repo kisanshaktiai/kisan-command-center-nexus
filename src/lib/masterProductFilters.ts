@@ -3,6 +3,38 @@
 export const PAGE_SIZES = [25, 50, 100] as const;
 export const DEFAULT_PAGE_SIZE = 25;
 
+// Must match the master_products.product_type CHECK constraint in the database.
+export const PRODUCT_TYPE_OPTIONS = [
+  { value: 'fertilizer', label: 'Fertilizer', icon: '🌱' },
+  { value: 'biofertilizer', label: 'Biofertilizer', icon: '🦠' },
+  { value: 'biostimulant', label: 'Biostimulant', icon: '✨' },
+  { value: 'soil_conditioner', label: 'Soil Conditioner', icon: '🟤' },
+  { value: 'pesticide', label: 'Pesticide (general)', icon: '🐛' },
+  { value: 'insecticide', label: 'Insecticide', icon: '🐞' },
+  { value: 'acaricide', label: 'Acaricide / Miticide', icon: '🕷️' },
+  { value: 'fungicide', label: 'Fungicide', icon: '🍄' },
+  { value: 'bactericide', label: 'Bactericide', icon: '🧫' },
+  { value: 'herbicide', label: 'Herbicide', icon: '🌿' },
+  { value: 'nematicide', label: 'Nematicide', icon: '🪱' },
+  { value: 'rodenticide', label: 'Rodenticide', icon: '🐀' },
+  { value: 'biopesticide', label: 'Biopesticide', icon: '🍃' },
+  { value: 'pgr', label: 'Plant Growth Regulator (PGR)', icon: '📈' },
+  { value: 'seed_treatment', label: 'Seed Treatment', icon: '💊' },
+  { value: 'adjuvant', label: 'Adjuvant / Spreader', icon: '💧' },
+  { value: 'seed', label: 'Seed', icon: '🌾' },
+  { value: 'equipment', label: 'Equipment', icon: '⚙️' },
+  { value: 'other', label: 'Other', icon: '📦' },
+] as const;
+
+export const productTypeLabel = (type?: string | null): string =>
+  PRODUCT_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? (type || 'Other');
+
+// Types whose form shows the "Target Pests" / "Target Diseases" inputs.
+export const PEST_TARGET_TYPES: readonly string[] = [
+  'pesticide', 'insecticide', 'acaricide', 'nematicide', 'rodenticide', 'biopesticide', 'seed_treatment',
+];
+export const DISEASE_TARGET_TYPES: readonly string[] = ['fungicide', 'bactericide', 'biopesticide', 'seed_treatment'];
+
 export type ProductHighlight = 'all' | 'organic' | 'ai' | 'featured' | 'bestseller';
 
 export interface ProductFilters {

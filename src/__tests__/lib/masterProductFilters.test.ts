@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_FILTERS, filterProducts, normalizePageSize, paginate } from '@/lib/masterProductFilters';
+import { PRODUCT_TYPE_OPTIONS, productTypeLabel, EMPTY_FILTERS, filterProducts, normalizePageSize, paginate } from '@/lib/masterProductFilters';
 
 const products = [
   { name: 'Coragen', sku: 'P1', brand: 'FMC', status: 'active', product_type: 'pesticide', company_id: 'c1', category_id: 'k1',
@@ -35,5 +35,19 @@ describe('paging', () => {
   it('clamps a page past the end to the last page', () => {
     const p = paginate(items, 9, 25);
     expect([p.page, p.from, p.to]).toEqual([3, 51, 60]);
+  });
+});
+
+describe('product types', () => {
+  it('offers exactly the types the database accepts', () => {
+    expect(PRODUCT_TYPE_OPTIONS.map((o) => o.value).sort()).toEqual([
+      'acaricide', 'adjuvant', 'bactericide', 'biofertilizer', 'biopesticide', 'biostimulant', 'equipment',
+      'fertilizer', 'fungicide', 'herbicide', 'insecticide', 'nematicide', 'other', 'pesticide', 'pgr',
+      'rodenticide', 'seed', 'seed_treatment', 'soil_conditioner',
+    ]);
+  });
+  it('labels a type and falls back to the raw value', () => {
+    expect(productTypeLabel('pgr')).toBe('Plant Growth Regulator (PGR)');
+    expect(productTypeLabel('legacy_type')).toBe('legacy_type');
   });
 });
