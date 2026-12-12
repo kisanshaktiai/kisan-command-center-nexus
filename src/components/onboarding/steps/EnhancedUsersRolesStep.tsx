@@ -269,18 +269,29 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
 
   const handleCancelInvitation = async (invitationId: string) => {
     try {
-      const { error } = await supabase
-        .from('user_invitations')
-        .update({ status: 'cancelled' })
-        .eq('id', invitationId);
+      setIsSending(invitationId);
+
+      // Cancellation must go through the server so tenant authorization,
+      // invite status, membership revocation and session invalidation are enforced.
+      const { data, error } = await supabase.functions.invoke('user-invitations', {
+        body: {
+          action: 'tenant_cancel',
+          inviteId: invitationId,
+        },
+      });
 
       if (error) throw error;
+      if (!data?.success) {
+        throw new Error(data?.error || 'Failed to cancel invitation');
+      }
 
-      showSuccess('Invitation cancelled');
+      showSuccess('Invitation cancelled and tenant access revoked');
       await loadInvitations();
     } catch (error) {
       console.error('Error cancelling invitation:', error);
-      showError('Failed to cancel invitation');
+      showError(error instanceof Error ? error.message : 'Failed to cancel invitation');
+    } finally {
+      setIsSending(null);
     }
   };
 
