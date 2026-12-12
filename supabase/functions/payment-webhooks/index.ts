@@ -23,8 +23,27 @@ serve(async (req) => {
     const stripeSignature = req.headers.get('stripe-signature');
     const razorpaySignature = req.headers.get('x-razorpay-signature');
     const url = new URL(req.url);
-    const gateway = url.searchParams.get('gateway') || 
-                    (stripeSignature ? 'stripe' : razorpaySignature ? 'razorpay' : null);
+    // Security (SEC-01): the gateway is decided by the signature header that is
+    // actually present. The ?gateway= value is only a hint and must agree with it,
+    // so a caller cannot pick a gateway to skip that gateway's signature check.
+    const headerGateway = stripeSignature ? 'stripe' : razorpaySignature ? 'razorpay' : null;
+    const hintedGateway = url.searchParams.get('gateway');
+
+    if (!headerGateway) {
+      return new Response(
+        JSON.stringify({ error: 'Missing webhook signature' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (hintedGateway && hintedGateway !== headerGateway) {
+      return new Response(
+        JSON.stringify({ error: 'Gateway does not match signature header' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const gateway = headerGateway;
 
     if (!gateway) {
       return new Response(
@@ -131,15 +150,23 @@ async function handleRazorpayWebhook(req: Request, supabase: any, signature: str
 
   const body = await req.text();
 
-  if (signature) {
-    const expectedSignature = await generateRazorpaySignature(body, webhookSecret);
-    if (signature !== expectedSignature) {
-      console.error('Invalid Razorpay signature');
-      return new Response(
-        JSON.stringify({ error: 'Invalid signature' }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
+  // Security (SEC-01): the signature is mandatory. A request without the
+  // x-razorpay-signature header, or with a wrong one, is rejected.
+  if (!signature) {
+    console.error('Missing Razorpay signature');
+    return new Response(
+      JSON.stringify({ error: 'Missing signature' }),
+      { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+
+  const expectedSignature = await generateRazorpaySignature(body, webhookSecret);
+  if (!timingSafeEqualHex(signature, expectedSignature)) {
+    console.error('Invalid Razorpay signature');
+    return new Response(
+      JSON.stringify({ error: 'Invalid signature' }),
+      { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
   }
 
   const event = JSON.parse(body);
@@ -343,6 +370,16 @@ async function handleRazorpaySubscriptionCancelled(supabase: any, subscription: 
       updated_at: new Date().toISOString()
     })
     .eq('gateway_subscription_id', subscription.id);
+}
+
+// Constant-time comparison of two hex strings (no early exit on first mismatch).
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 async function generateRazorpaySignature(body: string, secret: string): Promise<string> {

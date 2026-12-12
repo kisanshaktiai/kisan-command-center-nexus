@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { COMPANY_TYPE_OPTIONS, toCompanyFormState, toCompanyDbPayload } from '@/lib/companyForm';
 import {
   Dialog,
   DialogContent,
@@ -56,31 +57,16 @@ export const CompanyFormWizard: React.FC<CompanyFormWizardProps> = ({
   isEditing = false,
 }) => {
   const [currentStep, setCurrentStep] = useState(0);
-  const [formData, setFormData] = useState({
-    name: '',
-    slug: '',
-    type: 'manufacturer',
-    description: '',
-    email: '',
-    phone: '',
-    website: '',
-    gst_number: '',
-    pan_number: '',
-    founded_year: '',
-    annual_revenue: '',
-    certifications: [] as string[],
-    address: {
-      street: '',
-      city: '',
-      state: '',
-      country: 'India',
-      postal_code: '',
-    },
-    status: 'pending' as 'active' | 'inactive' | 'pending' | 'verified',
-    is_potential_tenant: true,
-    is_ai_recommendable: true,
-    ...initialData,
-  });
+  const [formData, setFormData] = useState(() => toCompanyFormState(initialData));
+
+  // The dialog stays mounted, so reload the form each time it opens
+  // (or the company being edited changes) instead of keeping stale state.
+  useEffect(() => {
+    if (!isOpen) return;
+    setFormData(toCompanyFormState(initialData));
+    setCurrentStep(0);
+    setCertificationsInput('');
+  }, [isOpen, initialData]);
 
   const [certificationsInput, setCertificationsInput] = useState('');
 
@@ -117,7 +103,7 @@ export const CompanyFormWizard: React.FC<CompanyFormWizardProps> = ({
       setCurrentStep(0);
       return;
     }
-    onSubmit(formData);
+    onSubmit(toCompanyDbPayload(formData));
   };
 
   const addCertification = () => {
@@ -208,12 +194,14 @@ export const CompanyFormWizard: React.FC<CompanyFormWizardProps> = ({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="manufacturer">Manufacturer</SelectItem>
-                      <SelectItem value="distributor">Distributor</SelectItem>
-                      <SelectItem value="retailer">Retailer</SelectItem>
-                      <SelectItem value="supplier">Supplier</SelectItem>
-                      <SelectItem value="service_provider">Service Provider</SelectItem>
-                      <SelectItem value="other">Other</SelectItem>
+                      {COMPANY_TYPE_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                      ))}
+                      {!COMPANY_TYPE_OPTIONS.some((o) => o.value === formData.type) && (
+                        <SelectItem value={formData.type}>
+                          {formData.type.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())}
+                        </SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
                 </div>

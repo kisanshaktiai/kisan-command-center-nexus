@@ -10,6 +10,8 @@ import { ConsolidatedTenantOnboardingWizard } from '@/components/onboarding/Cons
 import { supabase } from '@/integrations/supabase/client';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNotifications } from '@/hooks/useNotifications';
+import { useTranslation } from 'react-i18next';
+import { functionErrorReason } from '@/hooks/useOnboardingWorkflow';
 
 interface OnboardingWorkflow {
   id: string;
@@ -27,6 +29,7 @@ interface OnboardingWorkflow {
     status: string;
     type: string;
     subscription_plan: string;
+    onboarding_completed?: boolean | null;
   };
 }
 
@@ -48,7 +51,13 @@ interface AvailableTenant {
   name: string;
   status: string;
   subscription_plan: string;
+  onboarding_completed?: boolean | null;
 }
+
+// Open = still being worked on. Cancelled ones were replaced by Restart; completed ones
+// belong to an activated tenant. Both are history and cannot be changed.
+const isOpenWorkflow = (workflow: { status: string }) =>
+  workflow.status !== 'completed' && workflow.status !== 'cancelled';
 
 interface OnboardingStatusResponse {
   workflow_exists: boolean;
@@ -61,21 +70,6 @@ interface OnboardingStatusResponse {
   steps?: OnboardingStep[];
 }
 
-type StepStatus = 'pending' | 'in_progress' | 'completed' | 'skipped' | 'failed';
-
-interface RpcResponse {
-  success: boolean;
-  error?: string;
-  step_id?: string;
-  new_status?: string;
-  workflow_updated?: boolean;
-}
-
-// Type guard to check if response is a valid RpcResponse
-function isRpcResponse(data: any): data is RpcResponse {
-  return data && typeof data === 'object' && typeof data.success === 'boolean';
-}
-
 export default function TenantOnboarding() {
   const [selectedWorkflow, setSelectedWorkflow] = useState<OnboardingWorkflow | null>(null);
   const [selectedTenant, setSelectedTenant] = useState<string>('');
@@ -83,8 +77,10 @@ export default function TenantOnboarding() {
   const [showWizard, setShowWizard] = useState(false);
   const [wizardTenantId, setWizardTenantId] = useState<string>('');
   const [wizardWorkflowId, setWizardWorkflowId] = useState<string>('');
+  const [wizardStepNumber, setWizardStepNumber] = useState<number | undefined>(undefined);
   const queryClient = useQueryClient();
   const { showSuccess, showError } = useNotifications();
+  const { t } = useTranslation('admin');
 
   // Fetch onboarding workflows
   const { data: workflows = [], isLoading: workflowsLoading, refetch: refetchWorkflows } = useQuery({
@@ -94,7 +90,7 @@ export default function TenantOnboarding() {
         .from('onboarding_workflows')
         .select(`
           *,
-          tenants(name, status, type, subscription_plan)
+          tenants(name, status, type, subscription_plan, onboarding_completed)
         `)
         .order('created_at', { ascending: false });
       
@@ -133,23 +129,27 @@ export default function TenantOnboarding() {
     queryKey: ['available-tenants'],
     queryFn: async () => {
       // Use direct query instead of RPC to avoid TypeScript issues
+      // Tenants that still need onboarding: not onboarded yet, not suspended, archived
+      // or cancelled, and without an open workflow (that one is continued from its card).
       const { data, error } = await supabase
         .from('tenants')
-        .select('id, name, status, subscription_plan')
-        .not('status', 'in', '(suspended,archived)')
+        .select('id, name, status, subscription_plan, onboarding_completed')
+        .not('status', 'in', '(suspended,archived,cancelled)')
         .order('name');
       
       if (error) throw error;
       
-      // Filter out tenants that already have active workflows
-      const { data: existingWorkflows } = await supabase
+      const { data: openWorkflows, error: workflowsError } = await supabase
         .from('onboarding_workflows')
         .select('tenant_id')
-        .not('status', 'eq', 'completed');
+        .not('status', 'in', '(completed,cancelled)');
+      if (workflowsError) throw workflowsError;
       
-      const existingTenantIds = new Set(existingWorkflows?.map(w => w.tenant_id) || []);
+      const withOpenWorkflow = new Set(openWorkflows?.map(w => w.tenant_id) || []);
       
-      return (data as AvailableTenant[]).filter(tenant => !existingTenantIds.has(tenant.id));
+      return (data as AvailableTenant[]).filter(
+        tenant => tenant.onboarding_completed !== true && !withOpenWorkflow.has(tenant.id)
+      );
     }
   });
 
@@ -163,15 +163,14 @@ export default function TenantOnboarding() {
 
       console.log('Starting onboarding workflow for tenant:', tenantId);
       
-      const { data, error } = await supabase.rpc('start_onboarding_workflow' as any, {
-        p_tenant_id: tenantId,
-        p_force_new: false,
+      // Same step catalogue as the wizard (onboarding_step_templates), so every step
+      // created here has a screen.
+      const { data, error } = await supabase.functions.invoke('start-onboarding-workflow', {
+        body: { tenantId, forceNew: false },
       });
       
-      if (error) {
-        console.error('RPC error:', error);
-        throw new Error(`Failed to start workflow: ${error.message}`);
-      }
+      if (error) throw new Error(await functionErrorReason(error));
+      if (data?.success === false) throw new Error(data?.error || 'Failed to start workflow');
       
       console.log('Workflow creation result:', data);
       return data;
@@ -201,15 +200,14 @@ export default function TenantOnboarding() {
 
       console.log('Restarting onboarding workflow for tenant:', tenantId);
       
-      const { data, error } = await supabase.rpc('start_onboarding_workflow' as any, {
-        p_tenant_id: tenantId,
-        p_force_new: true,
+      // The open workflow is kept as 'cancelled' and a new one is built from the
+      // step templates (the wizard's own catalogue).
+      const { data, error } = await supabase.functions.invoke('start-onboarding-workflow', {
+        body: { tenantId, forceNew: true },
       });
       
-      if (error) {
-        console.error('RPC error:', error);
-        throw new Error(`Failed to restart workflow: ${error.message}`);
-      }
+      if (error) throw new Error(await functionErrorReason(error));
+      if (data?.success === false) throw new Error(data?.error || 'Failed to restart workflow');
       
       console.log('Workflow restart result:', data);
       return data;
@@ -217,6 +215,7 @@ export default function TenantOnboarding() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['onboarding-workflows'] });
       queryClient.invalidateQueries({ queryKey: ['onboarding-steps'] });
+      queryClient.invalidateQueries({ queryKey: ['available-tenants'] });
       showSuccess('New onboarding workflow started');
       setSelectedWorkflow(null);
     },
@@ -228,69 +227,13 @@ export default function TenantOnboarding() {
     }
   });
 
-  // Update step status mutation with corrected types
-  const updateStepMutation = useMutation({
-    mutationFn: async ({ stepId, status, stepData = {} }: { stepId: string; status: StepStatus; stepData?: Record<string, any> }) => {
-      // Validate inputs
-      if (!stepId || stepId.trim() === '') {
-        throw new Error('Invalid step ID provided');
-      }
-      
-      if (!status || status.trim() === '') {
-        throw new Error('Invalid status provided');
-      }
-
-      // Ensure stepData is a valid JSON object
-      const validStepData = stepData && typeof stepData === 'object' ? stepData : {};
-
-      console.log('Updating step:', { stepId, status, stepData: validStepData });
-
-      // Call the RPC function
-      const { data, error } = await supabase.rpc('advance_onboarding_step', {
-        p_step_id: stepId,
-        p_new_status: status, // Now properly typed as StepStatus
-        p_step_data: validStepData
-      });
-      
-      if (error) {
-        console.error('RPC error:', error);
-        throw new Error(`Failed to update step: ${error.message}`);
-      }
-
-      // Safe type conversion with type guard
-      if (!isRpcResponse(data)) {
-        console.error('Unexpected response format:', data);
-        throw new Error('Unexpected response format from server');
-      }
-      
-      // Check if the function returned an error in the data
-      if (data.success === false) {
-        throw new Error(data.error || 'Unknown error occurred');
-      }
-      
-      console.log('Step update result:', data);
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['onboarding-steps'] });
-      queryClient.invalidateQueries({ queryKey: ['onboarding-workflows'] });
-      showSuccess('Step updated successfully');
-    },
-    onError: (error: any) => {
-      console.error('Error updating step:', error);
-      showError('Failed to update step', {
-        description: error.message || 'Please try again later or contact support if the problem persists.'
-      });
-    }
-  });
-
   const getStatusColor = (status: string) => {
     switch (status) {
-      case 'completed': return 'bg-green-500';
-      case 'in_progress': return 'bg-blue-500';
-      case 'failed': return 'bg-red-500';
-      case 'skipped': return 'bg-yellow-500';
-      default: return 'bg-gray-500';
+      case 'completed': return 'bg-success text-success-foreground';
+      case 'in_progress': return 'bg-info text-info-foreground';
+      case 'failed': return 'bg-destructive text-destructive-foreground';
+      case 'skipped': return 'bg-warning text-warning-foreground';
+      default: return 'bg-muted text-muted-foreground';
     }
   };
 
@@ -303,19 +246,32 @@ export default function TenantOnboarding() {
     }
   };
 
+  // current_step is "completed steps + 1" (set by the database trigger), so steps done is one less.
+  const stepsDone = (workflow: OnboardingWorkflow) =>
+    workflow.status === 'completed'
+      ? workflow.total_steps
+      : Math.max(0, Math.min((workflow.current_step || 1) - 1, workflow.total_steps));
+
   const calculateProgress = (workflow: OnboardingWorkflow) => {
-    if (workflow.total_steps === 0) return 0;
-    return Math.round((workflow.current_step / workflow.total_steps) * 100);
+    if (!workflow.total_steps) return 0;
+    return Math.round((stepsDone(workflow) / workflow.total_steps) * 100);
   };
 
-  const canStartStep = (step: OnboardingStep) => {
-    return step.step_status === 'pending' && 
-           (step.step_number === 1 || 
-            steps.some(s => s.step_number === step.step_number - 1 && s.step_status === 'completed'));
-  };
+  // Only an open workflow of a tenant that is not onboarded yet can be worked on.
+  const canWorkOn = (workflow: OnboardingWorkflow) =>
+    isOpenWorkflow(workflow) && workflow.tenants?.onboarding_completed !== true;
 
-  const canCompleteStep = (step: OnboardingStep) => {
-    return step.step_status === 'in_progress';
+  const openWorkflows = workflows.filter(isOpenWorkflow);
+  const cancelledWorkflows = workflows.filter(w => w.status === 'cancelled');
+  const completedWorkflows = workflows.filter(w => w.status === 'completed');
+
+  // Opens the wizard of this workflow on the chosen step.
+  const handleOpenStep = (workflow: OnboardingWorkflow, stepNumber: number) => {
+    setSelectedWorkflow(null);
+    setWizardTenantId(workflow.tenant_id);
+    setWizardWorkflowId(workflow.id);
+    setWizardStepNumber(stepNumber);
+    setShowWizard(true);
   };
 
   const handleRefreshTenants = () => {
@@ -323,28 +279,19 @@ export default function TenantOnboarding() {
     showSuccess('Tenant list refreshed');
   };
 
-  const handleStartOnboarding = (tenantId: string) => {
-    // Validate tenantId before opening wizard
-    if (!tenantId || tenantId.trim() === '') {
-      console.error('❌ Cannot start onboarding: Invalid tenant ID:', tenantId);
+  // Opens the wizard on this exact workflow (before, the first workflow of the tenant was
+  // taken, which could be a cancelled or completed one).
+  const handleOpenWorkflow = (tenantId: string, workflowId: string) => {
+    if (!tenantId || !workflowId) {
       showError('Invalid Tenant ID', {
         description: 'Cannot start onboarding without a valid tenant ID'
       });
       return;
     }
-    
-    console.log('✅ Starting onboarding for tenant:', tenantId);
     setWizardTenantId(tenantId);
+    setWizardWorkflowId(workflowId);
+    setWizardStepNumber(undefined);
     setShowWizard(true);
-    
-    // If there's an existing workflow, pass it to the wizard
-    const existingWorkflow = workflows.find(w => w.tenant_id === tenantId);
-    if (existingWorkflow) {
-      console.log('📋 Found existing workflow:', existingWorkflow.id);
-      setWizardWorkflowId(existingWorkflow.id);
-    } else {
-      console.log('📋 No existing workflow found, wizard will create one');
-    }
   };
 
   const handleCreateAndStartOnboarding = async () => {
@@ -352,11 +299,11 @@ export default function TenantOnboarding() {
     
     try {
       const result = await createWorkflowMutation.mutateAsync(selectedTenant);
-      if (result) {
+      if (result?.workflow_id) {
         setShowCreateDialog(false);
         setSelectedTenant('');
-        // Start the wizard immediately after creating workflow
-        handleStartOnboarding(selectedTenant);
+        // Start the wizard immediately on the workflow just created
+        handleOpenWorkflow(selectedTenant, result.workflow_id);
       }
     } catch (error) {
       console.error('Error creating workflow:', error);
@@ -398,8 +345,8 @@ export default function TenantOnboarding() {
                 <div className="text-center py-4">Loading tenants...</div>
               ) : availableTenants.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground">
-                  <p>No tenants available for onboarding</p>
-                  <p className="text-sm mt-2">All eligible tenants may already have active workflows</p>
+                  <p>{t('tenantOnboarding.page.noTenantsToStart')}</p>
+                  <p className="text-sm mt-2">{t('tenantOnboarding.page.noTenantsToStartHint')}</p>
                   <Button 
                     variant="outline" 
                     size="sm" 
@@ -424,9 +371,9 @@ export default function TenantOnboarding() {
                       </option>
                     ))}
                   </select>
-                  <div className="bg-blue-50 p-3 rounded-lg">
-                    <h4 className="font-medium text-sm text-blue-900">Enhanced Onboarding Features:</h4>
-                    <ul className="text-xs text-blue-800 mt-1 space-y-1">
+                  <div className="bg-muted p-3 rounded-lg">
+                    <h4 className="font-medium text-sm">Enhanced Onboarding Features:</h4>
+                    <ul className="text-xs text-muted-foreground mt-1 space-y-1">
                       <li>• Interactive step-by-step wizard</li>
                       <li>• Real-time validation and verification</li>
                       <li>• Smart automation and integrations</li>
@@ -455,17 +402,20 @@ export default function TenantOnboarding() {
           setShowWizard(false);
           setWizardTenantId('');
           setWizardWorkflowId('');
+          setWizardStepNumber(undefined);
           // Refresh data after wizard closes
           refetchWorkflows();
         }}
         tenantId={wizardTenantId}
         workflowId={wizardWorkflowId}
+        initialStepNumber={wizardStepNumber}
       />
 
       <Tabs defaultValue="active" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="active">Active Workflows</TabsTrigger>
-          <TabsTrigger value="completed">Completed</TabsTrigger>
+          <TabsTrigger value="active">{t('tenantOnboarding.page.tabActive', { count: openWorkflows.length })}</TabsTrigger>
+          <TabsTrigger value="completed">{t('tenantOnboarding.page.tabCompleted', { count: completedWorkflows.length })}</TabsTrigger>
+          <TabsTrigger value="cancelled">{t('tenantOnboarding.page.tabCancelled', { count: cancelledWorkflows.length })}</TabsTrigger>
           <TabsTrigger value="overview">Overview</TabsTrigger>
         </TabsList>
 
@@ -474,7 +424,7 @@ export default function TenantOnboarding() {
             <div className="text-center py-8">Loading workflows...</div>
           ) : (
             <div className="grid gap-4">
-              {workflows.filter(w => w.status !== 'completed').length === 0 ? (
+              {openWorkflows.length === 0 ? (
                 <Card>
                   <CardContent className="text-center py-8">
                     <Wand2 className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
@@ -490,7 +440,7 @@ export default function TenantOnboarding() {
                   </CardContent>
                 </Card>
               ) : (
-                workflows.filter(w => w.status !== 'completed').map((workflow) => (
+                openWorkflows.map((workflow) => (
                   <Card key={workflow.id} className="hover:shadow-md transition-shadow">
                     <CardHeader>
                       <div className="flex justify-between items-start">
@@ -507,7 +457,7 @@ export default function TenantOnboarding() {
                           </CardDescription>
                         </div>
                         <Badge className={getStatusColor(workflow.status)}>
-                          {workflow.status}
+                          {t(`tenantOnboarding.status.${workflow.status}`, { defaultValue: workflow.status })}
                         </Badge>
                       </div>
                     </CardHeader>
@@ -516,19 +466,24 @@ export default function TenantOnboarding() {
                         <div className="space-y-2">
                           <div className="flex justify-between text-sm">
                             <span>Progress</span>
-                            <span>{workflow.current_step}/{workflow.total_steps} steps</span>
+                            <span>{t('tenantOnboarding.stepsDone', { done: stepsDone(workflow), total: workflow.total_steps })}</span>
                           </div>
                           <Progress value={calculateProgress(workflow)} className="h-2" />
                         </div>
                         
+                        {!canWorkOn(workflow) && (
+                          <p className="text-sm text-muted-foreground">{t('tenantOnboarding.page.alreadyOnboarded')}</p>
+                        )}
                         <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            onClick={() => handleStartOnboarding(workflow.tenant_id)}
-                          >
-                            <Wand2 className="w-4 h-4 mr-2" />
-                            Open Wizard
-                          </Button>
+                          {canWorkOn(workflow) && (
+                            <Button
+                              size="sm"
+                              onClick={() => handleOpenWorkflow(workflow.tenant_id, workflow.id)}
+                            >
+                              <Wand2 className="w-4 h-4 mr-2" />
+                              Open Wizard
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="outline"
@@ -536,15 +491,17 @@ export default function TenantOnboarding() {
                           >
                             View Details
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => restartWorkflowMutation.mutate(workflow.tenant_id)}
-                            disabled={restartWorkflowMutation.isPending}
-                          >
-                            <RotateCcw className="w-4 h-4 mr-2" />
-                            Restart
-                          </Button>
+                          {canWorkOn(workflow) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => restartWorkflowMutation.mutate(workflow.tenant_id)}
+                              disabled={restartWorkflowMutation.isPending}
+                            >
+                              <RotateCcw className="w-4 h-4 mr-2" />
+                              Restart
+                            </Button>
+                          )}
                         </div>
                       </div>
                     </CardContent>
@@ -557,7 +514,7 @@ export default function TenantOnboarding() {
 
         <TabsContent value="completed" className="space-y-4">
           <div className="grid gap-4">
-            {workflows.filter(w => w.status === 'completed').map((workflow) => (
+            {completedWorkflows.map((workflow) => (
               <Card key={workflow.id}>
                 <CardHeader>
                   <div className="flex justify-between items-start">
@@ -567,14 +524,44 @@ export default function TenantOnboarding() {
                         Completed {workflow.completed_at ? new Date(workflow.completed_at).toLocaleDateString() : 'N/A'}
                       </CardDescription>
                     </div>
-                    <Badge className="bg-green-500">Completed</Badge>
+                    <Badge className={getStatusColor('completed')}>{t('tenantOnboarding.status.completed')}</Badge>
                   </div>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="flex items-center justify-between gap-2">
                   <div className="text-sm text-muted-foreground">
                     Duration: {workflow.completed_at && workflow.started_at ? 
                       Math.ceil((new Date(workflow.completed_at).getTime() - new Date(workflow.started_at).getTime()) / (1000 * 60 * 60 * 24)) + ' days' : 'N/A'}
                   </div>
+                  <Button size="sm" variant="outline" onClick={() => setSelectedWorkflow(workflow)}>
+                    View Details
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </TabsContent>
+
+        {/* Workflows replaced by Restart: kept as history, view only. */}
+        <TabsContent value="cancelled" className="space-y-4">
+          <p className="text-sm text-muted-foreground">{t('tenantOnboarding.page.cancelledHint')}</p>
+          <div className="grid gap-4">
+            {cancelledWorkflows.map((workflow) => (
+              <Card key={workflow.id}>
+                <CardHeader>
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <CardTitle>{workflow.tenants?.name || 'Unknown Tenant'}</CardTitle>
+                      <CardDescription>
+                        {t('tenantOnboarding.page.startedOn', { date: new Date(workflow.started_at).toLocaleDateString() })}
+                      </CardDescription>
+                    </div>
+                    <Badge className={getStatusColor('cancelled')}>{t('tenantOnboarding.status.cancelled')}</Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="flex justify-end">
+                  <Button size="sm" variant="outline" onClick={() => setSelectedWorkflow(workflow)}>
+                    View Details
+                  </Button>
                 </CardContent>
               </Card>
             ))}
@@ -588,7 +575,7 @@ export default function TenantOnboarding() {
                 <CardTitle>Active Workflows</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{workflows.filter(w => w.status !== 'completed').length}</div>
+                <div className="text-3xl font-bold">{openWorkflows.length}</div>
               </CardContent>
             </Card>
             <Card>
@@ -639,6 +626,7 @@ export default function TenantOnboarding() {
                   <DialogTitle>{selectedWorkflow.tenants?.name || 'Unknown Tenant'} - Onboarding Progress</DialogTitle>
                   <DialogDescription>Track and manage onboarding steps</DialogDescription>
                 </div>
+                {canWorkOn(selectedWorkflow) && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -648,6 +636,7 @@ export default function TenantOnboarding() {
                   <RotateCcw className="w-4 h-4 mr-2" />
                   {restartWorkflowMutation.isPending ? 'Restarting...' : 'Restart'}
                 </Button>
+                )}
               </div>
             </DialogHeader>
             <div className="space-y-4">
@@ -655,7 +644,7 @@ export default function TenantOnboarding() {
                 <div className="flex justify-between items-center mb-2">
                   <span className="font-medium">Overall Progress</span>
                   <span className="text-sm text-muted-foreground">
-                    {selectedWorkflow.current_step}/{selectedWorkflow.total_steps} steps
+                    {t('tenantOnboarding.stepsDone', { done: stepsDone(selectedWorkflow), total: selectedWorkflow.total_steps })}
                   </span>
                 </div>
                 <Progress value={calculateProgress(selectedWorkflow)} className="h-2" />
@@ -668,11 +657,13 @@ export default function TenantOnboarding() {
                   {steps.map((step) => (
                     <div key={step.id} className="flex items-center justify-between p-3 border rounded-lg">
                       <div className="flex items-center gap-3">
-                        <div className={`p-1 rounded-full ${getStatusColor(step.step_status)} text-white`}>
+                        <div className={`p-1 rounded-full ${getStatusColor(step.step_status)}`}>
                           {getStatusIcon(step.step_status)}
                         </div>
                         <div>
-                          <h4 className="font-medium">{step.step_name}</h4>
+                          <h4 className="font-medium">
+                            {t(`tenantOnboarding.steps.${step.step_name}`, { defaultValue: step.step_name.replace(/_/g, ' ') })}
+                          </h4>
                           <p className="text-sm text-muted-foreground">
                             {step.step_data?.description || 'No description available'}
                           </p>
@@ -685,33 +676,17 @@ export default function TenantOnboarding() {
                       </div>
                       <div className="flex items-center gap-2">
                         <Badge className={getStatusColor(step.step_status)}>
-                          {step.step_status}
+                          {t(`tenantOnboarding.status.${step.step_status}`, { defaultValue: step.step_status })}
                         </Badge>
-                        {canCompleteStep(step) && (
-                          <Button
-                            size="sm"
-                            onClick={() => updateStepMutation.mutate({ 
-                              stepId: step.id, 
-                              status: 'completed',
-                              stepData: { completed_by: 'admin', completed_at: new Date().toISOString() }
-                            })}
-                            disabled={updateStepMutation.isPending}
-                          >
-                            Complete
-                          </Button>
-                        )}
-                        {canStartStep(step) && (
+                        {/* A step is completed only by saving its form in the wizard. The old
+                            Start / Complete buttons marked steps done without saving anything. */}
+                        {canWorkOn(selectedWorkflow) && (
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => updateStepMutation.mutate({ 
-                              stepId: step.id, 
-                              status: 'in_progress',
-                              stepData: { started_by: 'admin', started_at: new Date().toISOString() }
-                            })}
-                            disabled={updateStepMutation.isPending}
+                            onClick={() => handleOpenStep(selectedWorkflow, step.step_number)}
                           >
-                            Start
+                            {t('tenantOnboarding.openStep')}
                           </Button>
                         )}
                       </div>

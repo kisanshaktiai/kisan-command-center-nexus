@@ -317,6 +317,25 @@ const handler = async (req: Request): Promise<Response> => {
         return await handleValidate(supabase, body);
       }
 
+      // Tenant admins may cancel invitations for their own tenant. Resolve caller
+      // identity from the JWT; handleTenantInvitationCancel performs tenant-scoped
+      // authorization using the invitation's server-side tenant_id.
+      case 'tenant_cancel': {
+        const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\\s+/i, '').trim();
+        const { data: authData, error: authError } = token
+          ? await supabase.auth.getUser(token)
+          : { data: { user: null }, error: null };
+        if (authError || !authData?.user) {
+          return json({ success: false, error: 'Authentication required' }, 401);
+        }
+        return await handleTenantInvitationCancel(
+          supabase,
+          body,
+          { userId: authData.user.id, email: authData.user.email ?? '' },
+          req
+        );
+      }
+
       // ---- Super-admin directory & lifecycle (server-authorized) ----
       case 'admin_list':
       case 'admin_cancel':
@@ -352,6 +371,26 @@ const handler = async (req: Request): Promise<Response> => {
 };
 
 const ADMIN_ROLES = ['admin', 'platform_admin', 'super_admin'];
+
+// Tenant invitations (SEC-13). Roles a tenant invitation may carry: the four tenant roles
+// of the user_role type (user_tenants.role), the same four the Tenant Portal manages.
+const TENANT_INVITE_ROLES = ['tenant_owner', 'tenant_admin', 'tenant_manager', 'tenant_viewer'];
+// Tenant members who may invite for their own tenant.
+const TENANT_INVITER_ROLES = ['tenant_owner', 'tenant_admin'];
+
+// A platform role is valid when the role catalogue (platform_roles) lists it as
+// assignable. If the catalogue cannot be read (for example before its migration
+// is applied) the three built-in roles above are used, exactly as before.
+async function isAssignableAdminRole(supabase: any, role: unknown): Promise<boolean> {
+  if (typeof role !== 'string' || !role) return false;
+  const { data, error } = await supabase
+    .from('platform_roles')
+    .select('role_key, is_assignable')
+    .eq('role_key', role)
+    .maybeSingle();
+  if (error) return ADMIN_ROLES.includes(role);
+  return !!data && data.is_assignable === true;
+}
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
 
@@ -422,7 +461,7 @@ async function handleAdminDirectory(supabase: any, action: string, body: any, ca
 
   if (action === 'admin_set_role') {
     const role = body?.role;
-    if (!ADMIN_ROLES.includes(role)) return json({ error: 'Invalid role' }, 400);
+    if (!(await isAssignableAdminRole(supabase, role))) return json({ error: 'Invalid role' }, 400);
     const lock = await guardLastSuperAdmin(supabase, targetId, { newRole: role });
     if (lock) return withCors(lock, corsHeaders);
     const { data, error } = await supabase.from('admin_users')
@@ -447,6 +486,158 @@ async function handleAdminDirectory(supabase: any, action: string, body: any, ca
   }
   await auditAdminAction({ caller, action: active ? 'admin_reactivated' : 'admin_deactivated', targetAdminId: targetId, details: {}, ip, userAgent: ua });
   return json({ success: true, admin: data });
+}
+
+/**
+ * Cancel a tenant invitation and revoke the membership provisioned for that exact
+ * invitation. Caller identity always comes from the verified JWT, never the body.
+ */
+async function handleTenantInvitationCancel(
+  supabase: any,
+  body: any,
+  caller: { userId: string; email: string },
+  req: Request
+): Promise<Response> {
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const inviteId = body?.inviteId;
+  if (!uuidRe.test(inviteId || '')) return json({ success: false, error: 'Invalid invite id' }, 400);
+
+  const { data: invite, error: inviteError } = await supabase
+    .from('user_invitations')
+    .select('id, email, tenant_id, user_id, status')
+    .eq('id', inviteId)
+    .maybeSingle();
+
+  if (inviteError) return json({ success: false, error: inviteError.message }, 500);
+  if (!invite) return json({ success: false, error: 'Invitation not found' }, 404);
+  if (!['pending', 'sent', 'clicked', 'cancelled'].includes(invite.status)) {
+    return json({ success: false, error: 'Invitation is no longer cancellable' }, 409);
+  }
+
+  // Match the same access policy used by sendUserInvite: platform admins, or an
+  // active owner/admin membership in the invitation's tenant.
+  const [{ data: adminUser, error: adminError }, { data: tenantMembership, error: tenantError }] =
+    await Promise.all([
+      supabase.from('admin_users').select('id, role, is_active')
+        .eq('id', caller.userId).eq('is_active', true).maybeSingle(),
+      supabase.from('user_tenants').select('id, role, is_active')
+        .eq('user_id', caller.userId).eq('tenant_id', invite.tenant_id)
+        .eq('is_active', true).maybeSingle()
+    ]);
+
+  if (adminError || tenantError) {
+    return json({ success: false, error: (adminError || tenantError).message }, 500);
+  }
+
+  const isPlatformAdmin = !!adminUser &&
+    ['super_admin', 'platform_admin'].includes(adminUser.role);
+  const isTenantInviter = !!tenantMembership &&
+    TENANT_INVITER_ROLES.includes(tenantMembership.role);
+
+  if (!isPlatformAdmin && !isTenantInviter) {
+    return json({ success: false, error: 'Not authorized to cancel invitations for this tenant' }, 403);
+  }
+
+  const now = new Date().toISOString();
+
+  // Make the token unusable first. Retrying a cancelled row is intentionally
+  // supported so a transient membership-revocation failure can be repaired.
+  if (invite.status !== 'cancelled') {
+    const { data: cancelled, error: cancelError } = await supabase
+      .from('user_invitations')
+      .update({ status: 'cancelled', updated_at: now })
+      .eq('id', invite.id)
+      .in('status', ['pending', 'sent', 'clicked'])
+      .select('id')
+      .maybeSingle();
+
+    if (cancelError) return json({ success: false, error: cancelError.message }, 500);
+    if (!cancelled) return json({ success: false, error: 'Invitation changed before it could be cancelled' }, 409);
+  }
+
+  if (invite.user_id) {
+    // The send flow tags its membership with this invitation ID. Never deactivate
+    // a separate pre-existing membership for the same user and tenant.
+    const { data: linkedMembership, error: lookupMembershipError } = await supabase
+      .from('user_tenants')
+      .select('id, is_active')
+      .eq('user_id', invite.user_id)
+      .eq('tenant_id', invite.tenant_id)
+      .eq('metadata->>invitation_id', invite.id)
+      .maybeSingle();
+
+    if (lookupMembershipError) {
+      return json({ success: false, error: 'Could not verify invitation membership: ' + lookupMembershipError.message }, 500);
+    }
+
+    if (linkedMembership?.is_active) {
+      const { data: revoked, error: revokeError } = await supabase
+        .from('user_tenants')
+        .update({ is_active: false, updated_at: now })
+        .eq('id', linkedMembership.id)
+        .eq('is_active', true)
+        .select('id')
+        .maybeSingle();
+
+      if (revokeError || !revoked) {
+        return json({
+          success: false,
+          error: revokeError?.message || 'Could not revoke the membership created for this invitation',
+          invitationCancelled: true
+        }, 500);
+      }
+    }
+
+    const [{ count: activeMemberships, error: membershipCountError }, { data: activeAdmin, error: activeAdminError }] =
+      await Promise.all([
+        supabase.from('user_tenants').select('id', { count: 'exact', head: true })
+          .eq('user_id', invite.user_id).eq('is_active', true),
+        supabase.from('admin_users').select('id')
+          .eq('id', invite.user_id).eq('is_active', true).maybeSingle()
+      ]);
+
+    if (membershipCountError || activeAdminError) {
+      return json({
+        success: false,
+        error: 'Membership revoked, but the remaining account access could not be verified',
+        invitationCancelled: true
+      }, 500);
+    }
+
+    // This invitation creates a fresh auth account. Disable it only when this
+    // invitation was its sole authorization path; preserve accounts with other roles.
+    if ((activeMemberships || 0) === 0 && !activeAdmin) {
+      const { error: banError } = await supabase.auth.admin.updateUserById(invite.user_id, {
+        ban_duration: '876000h'
+      });
+      if (banError) {
+        return json({
+          success: false,
+          error: 'Membership revoked, but the unassigned invited account could not be disabled: ' + banError.message,
+          invitationCancelled: true
+        }, 500);
+      }
+
+      const { error: signOutError } = await supabase.auth.admin.signOut(invite.user_id, 'global');
+      if (signOutError) {
+        return json({
+          success: false,
+          error: 'Membership revoked and account disabled, but session revocation failed: ' + signOutError.message,
+          invitationCancelled: true
+        }, 500);
+      }
+    }
+  }
+
+  await auditAdminAction({
+    caller,
+    action: 'tenant_invitation_cancelled',
+    details: { invitation_id: invite.id, tenant_id: invite.tenant_id, email: invite.email },
+    ip: req.headers.get('x-forwarded-for'),
+    userAgent: req.headers.get('user-agent')
+  });
+
+  return json({ success: true });
 }
 
 // Handle direct validation requests (replacement for validate-user-invitation function)
@@ -495,10 +686,9 @@ async function sendAdminInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  const validRoles = ['admin', 'platform_admin', 'super_admin'];
-  if (!validRoles.includes(role)) {
+  if (!(await isAssignableAdminRole(supabase, role))) {
     return new Response(JSON.stringify({ 
-      error: 'Invalid role. Must be admin, platform_admin, or super_admin' 
+      error: 'Invalid role. It must be an assignable platform role' 
     }), {
       status: 400,
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -546,7 +736,8 @@ async function sendAdminInvite(supabase: any, body: any): Promise<Response> {
   }
 
   const siteUrl = adminSiteUrl();
-  const inviteUrl = `${siteUrl}/register?invite=${inviteToken}`;
+  // The admin portal serves the invitation page at /admin-invite/:token (src/App.tsx).
+  const inviteUrl = `${siteUrl}/admin-invite/${inviteToken}`;
 
   // Call send-auth-email function instead of using Resend directly
   const { data: emailResult, error: emailError } = await supabase.functions.invoke('send-auth-email', {
@@ -585,6 +776,65 @@ async function sendAdminInvite(supabase: any, body: any): Promise<Response> {
   });
 }
 
+// Tenant invitation e-mail: a Supabase recovery link to the central auth service's reset
+// page (as for the tenant owner in create-tenant-with-admin), sent through send-auth-email
+// with the existing user_invite template. Returns whether the e-mail went out.
+async function sendTenantInviteEmail(supabase: any, p: {
+  email: string; tenantId: string; role: string; firstName: string; tenantName: string; inviterName?: string;
+}): Promise<boolean> {
+  try {
+    const setPasswordRedirect =
+      Deno.env.get('TENANT_RESET_PASSWORD_URL') || 'https://auth.kisanshaktiai.in/reset-password?target=partner';
+
+    const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
+      type: 'recovery',
+      email: p.email,
+      options: { redirectTo: setPasswordRedirect }
+    });
+
+    const actionLink = linkData?.properties?.action_link;
+    if (linkError || !actionLink) {
+      throw new Error(linkError?.message || 'Could not generate set-password link');
+    }
+
+    // Fetch tenant branding for white-label support
+    const { data: whiteLabelConfig } = await supabase
+      .from('white_label_configs')
+      .select('brand_identity')
+      .eq('tenant_id', p.tenantId)
+      .single();
+
+    const brandIdentity = whiteLabelConfig?.brand_identity || {};
+
+    const { data: emailResult, error: emailError } = await supabase.functions.invoke('send-auth-email', {
+      body: {
+        type: 'user_invite',
+        email: p.email,
+        tenantId: p.tenantId,
+        redirectTo: actionLink,
+        metadata: {
+          app_name: brandIdentity.app_name || 'KisanShaktiAI',
+          company_name: brandIdentity.company_name || 'KisanShaktiAI',
+          primary_color: brandIdentity.primary_color || '#6366f1',
+          role: p.role,
+          tenant_name: p.tenantName,
+          inviter_name: p.inviterName || 'Team Admin',
+          invite_url: actionLink,
+          user_name: p.firstName
+        }
+      }
+    });
+
+    if (emailError || emailResult?.success === false) {
+      throw new Error(emailError?.message || emailResult?.error || 'send-auth-email failed');
+    }
+    return true;
+  } catch (emailError) {
+    console.error('Failed to send user invite email:', emailError);
+    return false;
+  }
+}
+
 // Send user invitation
 async function sendUserInvite(supabase: any, body: any): Promise<Response> {
   const { tenantId, email, firstName, lastName, role, tenantName, inviterName, userId } = body;
@@ -604,28 +854,13 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  // Comprehensive validation using inlined function (no external call)
-  console.log('[sendUserInvite] Validating invitation for:', email, 'tenant:', tenantId);
-  const validation = await validateInvitation(supabase, {
-    email,
-    tenantId,
-    invitationType: 'user',
-    role
-  });
-
-  if (!validation.isValid) {
-    console.log('[sendUserInvite] Validation failed:', validation.issues);
-    return new Response(JSON.stringify({ 
-      success: false, 
-      error: validation.issues.join('; '),
-      validationDetails: validation
-    }), {
+  // SEC-13: the role must be a tenant role. Platform roles are never granted here.
+  if (!TENANT_INVITE_ROLES.includes(role)) {
+    return new Response(JSON.stringify({ success: false, error: 'Invalid role for a tenant invitation' }), {
       status: 400,
       headers: { 'Content-Type': 'application/json', ...corsHeaders }
     });
   }
-
-  const normalizedEmail = validation.normalizedEmail;
 
   const { data: tenantData, error: tenantError } = await supabase
     .from('tenants')
@@ -640,8 +875,12 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  // Check authorization: either super_admin/platform_admin OR user_tenants record
+  // Check authorization: either super_admin/platform_admin OR the tenant's owner/admin.
+  // SEC-13: this runs BEFORE any lookup of the invited e-mail, so a caller who may not
+  // invite for this tenant learns nothing about the address.
   let isAuthorized = false;
+  let isPlatformAdmin = false;
+  let inviterTenantRole: string | null = null;
   
   // First check if user is a super_admin or platform_admin
   const { data: adminUser, error: adminError } = await supabase
@@ -654,9 +893,10 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
   if (adminUser && ['super_admin', 'platform_admin'].includes(adminUser.role)) {
     console.log('[sendUserInvite] User is authorized as admin:', adminUser.role);
     isAuthorized = true;
+    isPlatformAdmin = true;
   }
   
-  // If not admin, check user_tenants
+  // If not admin, check user_tenants: only the tenant's owner or admin may invite.
   if (!isAuthorized) {
     const { data: userTenant, error: userTenantError } = await supabase
       .from('user_tenants')
@@ -666,9 +906,10 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
       .eq('is_active', true)
       .single();
     
-    if (userTenant) {
+    if (userTenant && TENANT_INVITER_ROLES.includes(userTenant.role)) {
       console.log('[sendUserInvite] User is authorized via user_tenants:', userTenant.role);
       isAuthorized = true;
+      inviterTenantRole = userTenant.role;
     }
   }
 
@@ -680,6 +921,80 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
+  // Only a platform admin or the tenant owner may invite another owner.
+  if (role === 'tenant_owner' && !isPlatformAdmin && inviterTenantRole !== 'tenant_owner') {
+    return new Response(JSON.stringify({ success: false, error: 'Only the tenant owner can invite an owner' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
+  // Resend: a fresh set-password e-mail for an invitation already sent for this tenant.
+  // No new login or membership is created.
+  if (body.resend === true) {
+    const normalized = String(email).toLowerCase().trim();
+    const { data: existing } = await supabase
+      .from('user_invitations')
+      .select('id, user_id, role, first_name, status, metadata')
+      .eq('tenant_id', tenantId)
+      .eq('email', normalized)
+      .in('status', ['sent', 'pending'])
+      .not('user_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!existing) {
+      return new Response(JSON.stringify({ success: false, error: 'No sent invitation found for this e-mail in this tenant' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders }
+      });
+    }
+    const resent = await sendTenantInviteEmail(supabase, {
+      email: normalized, tenantId, role: existing.role, firstName: existing.first_name || firstName,
+      tenantName: tenantName || tenantData.name, inviterName,
+    });
+    await supabase
+      .from('user_invitations')
+      .update({
+        sent_at: resent ? new Date().toISOString() : undefined,
+        updated_at: new Date().toISOString(),
+        metadata: { ...(existing.metadata || {}), email_sent: resent, resent_at: new Date().toISOString() }
+      })
+      .eq('id', existing.id);
+    return new Response(JSON.stringify(resent
+      ? { success: true, invitation_id: existing.id, emailSent: true, message: 'Invitation resent successfully' }
+      : { success: false, error: 'The e-mail could not be sent' }), {
+      status: resent ? 200 : 502,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
+  // Comprehensive validation using inlined function (no external call)
+  console.log('[sendUserInvite] Validating invitation for:', email, 'tenant:', tenantId);
+  const validation = await validateInvitation(supabase, {
+    email,
+    tenantId,
+    invitationType: 'user',
+    role
+  });
+
+  if (!validation.isValid) {
+    console.log('[sendUserInvite] Validation failed:', validation.issues);
+    return new Response(JSON.stringify({ 
+      success: false, 
+      error: validation.issues.join('; ')
+    }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
+  const normalizedEmail = validation.normalizedEmail;
+
+  // The invitation is recorded first (traceability), then the person gets a login and
+  // their tenant membership with the chosen role, then a set-password link by e-mail.
+  // This is the same pattern create-tenant-with-admin uses for the tenant owner; before,
+  // an accepted tenant invitation created a login with no tenant membership at all.
   const invitationToken = crypto.randomUUID();
 
   const invitationData = {
@@ -690,15 +1005,16 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     role: role,
     invitation_token: invitationToken,
     invitation_type: 'admin_invite',
-    status: 'sent',
+    status: 'pending',
     expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     created_by: userId,
+    invited_by: userId,
     inviter_name: inviterName || 'Team Admin',
     tenant_name: tenantName || tenantData.name,
     metadata: {
-      invitation_source: 'onboarding'
-    },
-    sent_at: new Date().toISOString()
+      invitation_source: 'onboarding',
+      auth_flow: 'set_password_link'
+    }
   };
 
   const { data: invitation, error: insertError } = await supabase
@@ -714,50 +1030,142 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
-  const siteUrl = Deno.env.get('SITE_URL') || Deno.env.get('SUPABASE_URL')?.replace('.supabase.co', '.lovableproject.com') || 'https://app.kisanshaktiai.in';
-  const inviteUrl = `${siteUrl}/accept-invitation?token=${invitationToken}`;
+  // A failed invitation is closed, never deleted, so the attempt stays traceable.
+  const closeInvitation = (reason: string) => supabase
+    .from('user_invitations')
+    .update({
+      status: 'cancelled',
+      updated_at: new Date().toISOString(),
+      metadata: { ...invitationData.metadata, failure: reason }
+    })
+    .eq('id', invitation.id);
 
-  // Fetch tenant branding for white-label support
-  const { data: whiteLabelConfig } = await supabase
-    .from('white_label_configs')
-    .select('brand_identity')
-    .eq('tenant_id', tenantId)
-    .single();
-
-  const brandIdentity = whiteLabelConfig?.brand_identity || {};
-
-  // Call send-auth-email function
-  const { data: emailResult, error: emailError } = await supabase.functions.invoke('send-auth-email', {
-    body: {
-      type: 'user_invite',
-      email: normalizedEmail,
-      tenantId: tenantId,
-      redirectTo: inviteUrl,
-      metadata: {
-        app_name: brandIdentity.app_name || 'KisanShaktiAI',
-        company_name: brandIdentity.company_name || 'KisanShaktiAI',
-        primary_color: brandIdentity.primary_color || '#6366f1',
-        role: role,
-        tenant_name: tenantName || tenantData.name,
-        inviter_name: inviterName || 'Team Admin',
-        invite_url: inviteUrl,
-        user_name: firstName
-      }
+  // 1. Login. The password is never shown, logged or sent: the person sets their own
+  //    through the e-mailed link. It only has to be unguessable.
+  const randomPassword =
+    Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('') + '!A1a';
+  const fullName = `${firstName} ${lastName || ''}`.trim();
+  const { data: created, error: createError } = await supabase.auth.admin.createUser({
+    email: normalizedEmail,
+    password: randomPassword,
+    email_confirm: true,
+    user_metadata: {
+      full_name: fullName,
+      tenant_id: tenantId,
+      invite_role: role,
+      created_via: 'tenant_invitation'
     }
   });
 
-  if (emailError) {
-    console.error('Failed to send user invite email:', emailError);
-    console.warn('Invitation created but email failed to send');
+  if (createError || !created?.user) {
+    const message = createError?.message || 'Failed to create the login';
+    await closeInvitation(message);
+    const exists = /already|registered|exists/i.test(message);
+    return new Response(JSON.stringify({
+      success: false,
+      error: exists ? 'An account with this email already exists.' : message
+    }), {
+      status: exists ? 409 : 500,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
   }
 
-  console.log('User invite email sent:', emailResult);
+  // 2. Tenant membership with the invited role.
+  const { error: membershipError } = await supabase
+    .from('user_tenants')
+    .insert({
+      user_id: created.user.id,
+      tenant_id: tenantId,
+      role,
+      is_active: true,
+      is_primary: false,
+      invited_by: userId,
+      invited_at: new Date().toISOString(),
+      metadata: { invitation_id: invitation.id, created_via: 'tenant_invitation' }
+    });
+
+  if (membershipError) {
+    await closeInvitation(membershipError.message);
+    // Remove only the login created seconds ago, so the e-mail can be invited again.
+    await supabase.auth.admin.deleteUser(created.user.id);
+    return new Response(JSON.stringify({ success: false, error: `Failed to add the tenant membership: ${membershipError.message}` }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
+  }
+
+  // Mark the invitation sent and link the provisioned account before issuing the
+  // recovery URL. The status predicate prevents a concurrent cancellation from
+  // being overwritten by this send operation.
+  const sentAt = new Date().toISOString();
+  const { data: markedSent, error: markSentError } = await supabase
+    .from('user_invitations')
+    .update({
+      user_id: created.user.id,
+      status: 'sent',
+      sent_at: sentAt,
+      updated_at: sentAt,
+      metadata: { ...invitationData.metadata, email_sent: false }
+    })
+    .eq('id', invitation.id)
+    .eq('status', 'pending')
+    .select('id')
+    .maybeSingle();
+
+  if (markSentError || !markedSent) {
+    // Cancellation won the race. Remove the provisional membership and disable
+    // the random-password account before returning; no recovery email is sent.
+    const { error: cleanupMembershipError } = await supabase
+      .from('user_tenants')
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq('user_id', created.user.id)
+      .eq('tenant_id', tenantId)
+      .eq('metadata->>invitation_id', invitation.id);
+    if (cleanupMembershipError) {
+      console.error('[sendUserInvite] Failed to clean up cancelled invitation membership:', cleanupMembershipError);
+    }
+
+    const { error: banError } = await supabase.auth.admin.updateUserById(created.user.id, {
+      ban_duration: '876000h'
+    });
+    if (banError) console.error('[sendUserInvite] Failed to disable cancelled invitation account:', banError);
+    const { error: signOutError } = await supabase.auth.admin.signOut(created.user.id, 'global');
+    if (signOutError) console.error('[sendUserInvite] Failed to revoke cancelled invitation sessions:', signOutError);
+
+    await closeInvitation(markSentError?.message || 'Invitation cancelled while it was being provisioned');
+    return json({
+      success: false,
+      error: 'Invitation was cancelled before it could be activated'
+    }, 409);
+  }
+
+  // 3. Set-password link, sent with the existing user_invite template.
+  const emailSent = await sendTenantInviteEmail(supabase, {
+    email: normalizedEmail, tenantId, role, firstName,
+    tenantName: tenantName || tenantData.name, inviterName,
+  });
+
+  // Do not touch the status here: a tenant admin may have cancelled the
+  // invitation while the mail provider was processing the request.
+  const { error: emailStatusError } = await supabase
+    .from('user_invitations')
+    .update({
+      updated_at: new Date().toISOString(),
+      metadata: { ...invitationData.metadata, email_sent: emailSent }
+    })
+    .eq('id', invitation.id)
+    .eq('status', 'sent');
+  if (emailStatusError) {
+    console.error('[sendUserInvite] Could not record invitation email status:', emailStatusError);
+  }
 
   return new Response(JSON.stringify({
     success: true,
     invitation_id: invitation.id,
-    inviteUrl: inviteUrl,
-    message: 'Invitation sent successfully'
+    emailSent,
+    message: emailSent
+      ? 'Invitation sent successfully'
+      : 'The user and tenant membership were created, but the e-mail could not be sent. Use Resend.'
   }), {
     status: 200,
     headers: { 'Content-Type': 'application/json', ...corsHeaders }
@@ -793,6 +1201,8 @@ async function verifyInvite(supabase: any, url: URL, invitationType: string): Pr
     });
   }
 
+  // Cancelled invitations must stay invalid even if a password setup link
+  // was already sent and its token has not expired.
   const isValid = invite.status === 'pending' || invite.status === 'sent';
   const notExpired = new Date(invite.expires_at) > new Date();
 
@@ -847,6 +1257,8 @@ async function acceptInvite(supabase: any, body: any, invitationType: string): P
     });
   }
 
+  // Never allow a cancelled invitation's previously issued recovery link to
+  // restore access to the tenant.
   const isValid = (invite.status === 'pending' || invite.status === 'sent') && 
                   new Date(invite.expires_at) > new Date();
 
@@ -862,7 +1274,7 @@ async function acceptInvite(supabase: any, body: any, invitationType: string): P
   if (String(password).length < 8 || String(fullName).trim().length < 2) {
     return json({ error: 'Password must be at least 8 characters and full name is required' }, 400);
   }
-  if (invitationType === 'admin' && !ADMIN_ROLES.includes(invite.role)) {
+  if (invitationType === 'admin' && !(await isAssignableAdminRole(supabase, invite.role))) {
     return json({ error: 'Invite carries an invalid role' }, 400);
   }
 

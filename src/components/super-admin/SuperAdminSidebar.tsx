@@ -49,6 +49,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAppVersionCheck } from '@/hooks/useAppVersionCheck';
+import { usePlatformAccess } from '@/hooks/usePlatformAccess';
+import { moduleForRoute } from '@/lib/access/platformModules';
 
 const navigationItems = [
   {
@@ -113,6 +115,7 @@ const navigationItems = [
     title: 'Billing & Revenue',
     items: [
       { title: 'Subscription Management', tab: 'subscription-management', route: '/super-admin/subscription-management', icon: DollarSign },
+      { title: 'Plan Features', tab: 'plan-features', route: '/super-admin/plan-features', icon: DollarSign },
       { title: 'Activation Codes', tab: 'activation-codes', route: '/super-admin/activation-codes', icon: QrCode },
       { title: 'Billing Management', tab: 'billing-management', route: '/super-admin/billing-management', icon: CreditCard },
     ]
@@ -143,6 +146,16 @@ export function SuperAdminSidebar({ isOpen, setIsOpen, activeTab, onTabChange }:
   const versionLabel = currentVersion ? `v${currentVersion}` : isLoading ? 'v…' : 'v—';
   const buildLabel = buildHash ? buildHash.slice(0, 7) : isLoading ? '…' : '—';
   const location = useLocation();
+
+  // A role sees only the entries of the modules it may open. The module of an entry
+  // is derived from its route, the same way the route guard decides.
+  const { can } = usePlatformAccess();
+  const visibleNavigation = navigationItems
+    .map(group => ({
+      ...group,
+      items: group.items.filter(item => can(moduleForRoute(item.route.split('?')[0]))),
+    }))
+    .filter(group => group.items.length > 0);
 
   const activeGroup = navigationItems.find(g =>
     g.items.some(i => i.route.split('?')[0] === location.pathname)
@@ -263,7 +276,7 @@ export function SuperAdminSidebar({ isOpen, setIsOpen, activeTab, onTabChange }:
         <div className="flex-1 min-h-0 flex flex-col">
           <ScrollArea className={cn("flex-1 py-2", isOpen ? "px-4" : "px-2")}>
             <div className={cn(isOpen ? "space-y-2" : "space-y-3")}>
-              {navigationItems.map((group) => (
+              {visibleNavigation.map((group) => (
                 <div key={group.title}>
                   {isOpen ? (
                     <Collapsible

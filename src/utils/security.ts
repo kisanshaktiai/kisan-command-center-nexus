@@ -48,6 +48,20 @@ export class SecurityUtils {
   }
 
   /**
+   * A link built from stored data is used only when it is an http or https
+   * address; anything else (javascript:, data:, ...) gives no link.
+   */
+  static safeExternalUrl(value: string | null | undefined): string | undefined {
+    if (!value) return undefined;
+    try {
+      const url = new URL(value.trim());
+      return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Generate secure random string
    */
   static generateSecureToken(length: number = 32): string {

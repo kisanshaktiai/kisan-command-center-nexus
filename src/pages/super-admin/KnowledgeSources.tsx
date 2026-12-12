@@ -1,3 +1,4 @@
+import { SecurityUtils } from '@/utils/security';
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -282,7 +283,7 @@ export default function KnowledgeSources() {
                             {s.publisher}
                             {s.source_url && (
                               <a
-                                href={s.source_url}
+                                href={SecurityUtils.safeExternalUrl(s.source_url)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="text-muted-foreground hover:text-primary"

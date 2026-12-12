@@ -1,4 +1,5 @@
 import React from 'react';
+import { productTypeLabel } from '@/lib/masterProductFilters';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -59,12 +60,24 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     switch (typeValue) {
       case 'fertilizer':
         return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400';
+      case 'biofertilizer':
+      case 'biostimulant':
+      case 'soil_conditioner':
+        return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400';
       case 'pesticide':
+      case 'insecticide':
+      case 'acaricide':
+      case 'nematicide':
+      case 'rodenticide':
+      case 'biopesticide':
+      case 'seed_treatment':
         return 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400';
       case 'herbicide':
         return 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400';
       case 'fungicide':
+      case 'bactericide':
         return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400';
+      case 'seed':
       case 'seeds':
         return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400';
       default:
@@ -169,7 +182,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             {product.status}
           </Badge>
           <Badge className={getTypeColor(product.product_type)}>
-            {product.product_type || 'Other'}
+            {productTypeLabel(product.product_type)}
           </Badge>
           {product.is_organic && (
             <Badge className="bg-gradient-to-r from-green-500 to-green-600 text-white">

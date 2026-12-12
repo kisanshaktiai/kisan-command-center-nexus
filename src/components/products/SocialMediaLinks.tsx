@@ -1,3 +1,4 @@
+import { SecurityUtils } from '@/utils/security';
 import { useState } from 'react';
 import { Plus, X, Youtube, Instagram, Facebook, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -176,7 +177,7 @@ export const SocialMediaLinks = ({ videoUrls, onVideoUrlsChange }: SocialMediaLi
                     >
                       <Icon className={`h-4 w-4 ${config.color} flex-shrink-0`} />
                       <a
-                        href={url}
+                        href={SecurityUtils.safeExternalUrl(url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex-1 text-sm truncate hover:text-primary"
@@ -190,7 +191,7 @@ export const SocialMediaLinks = ({ videoUrls, onVideoUrlsChange }: SocialMediaLi
                         className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity"
                         asChild
                       >
-                        <a href={url} target="_blank" rel="noopener noreferrer">
+                        <a href={SecurityUtils.safeExternalUrl(url)} target="_blank" rel="noopener noreferrer">
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       </Button>

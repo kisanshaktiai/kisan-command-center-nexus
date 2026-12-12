@@ -1,69 +1,105 @@
-
-
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useState, useEffect } from 'react';
 
 interface SystemMetrics {
   id: string;
-  cpu_usage: number;
-  memory_usage: number;
-  disk_usage: number;
-  health_score: number;
+  cpu_usage: number | null;
+  memory_usage: number | null;
+  disk_usage: number | null;
+  health_score: number | null;
   timestamp: string;
   created_at: string;
 }
 
 interface ResourceMetrics {
   id: string;
-  storage_used_gb: number;
-  storage_total_gb: number;
-  database_connections: number;
-  active_users: number;
+  storage_used_gb: number | null;
+  storage_total_gb: number | null;
+  database_connections: number | null;
+  active_users: number | null;
   timestamp: string;
   created_at: string;
 }
 
+// Rows of system_health_metrics are one metric per row (metric_name + value).
+// The latest value of each metric is taken from the stored rows only. Nothing is
+// generated in the browser: when a metric has no stored row its value is null and
+// the screen shows "no data".
+interface HealthMetricRow {
+  id: string;
+  metric_name: string | null;
+  value: number | string | null;
+  created_at: string;
+}
+
+interface ResourceRow {
+  id: string;
+  resource_type: string | null;
+  current_usage: number | string | null;
+  max_limit: number | string | null;
+  created_at: string;
+}
+
+const toNumber = (value: number | string | null | undefined): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+};
+
+const latestMetric = (rows: HealthMetricRow[], name: string): number | null => {
+  // rows are ordered newest first
+  const row = rows.find(r => r.metric_name === name);
+  return row ? toNumber(row.value) : null;
+};
+
+const buildSystemMetrics = (rows: HealthMetricRow[]): SystemMetrics[] => {
+  if (!rows.length) return [];
+  return [{
+    id: rows[0].id,
+    cpu_usage: latestMetric(rows, 'cpu_usage'),
+    memory_usage: latestMetric(rows, 'memory_usage'),
+    disk_usage: latestMetric(rows, 'disk_usage'),
+    health_score: latestMetric(rows, 'health_score'),
+    timestamp: rows[0].created_at,
+    created_at: rows[0].created_at
+  }];
+};
+
+const buildResourceMetrics = (rows: ResourceRow[], healthRows: HealthMetricRow[]): ResourceMetrics[] => {
+  const storageRow = rows.find(r => (r.resource_type || '').toLowerCase().includes('storage'));
+  if (!storageRow && !healthRows.length) return [];
+  const anchor = storageRow || rows[0];
+  return [{
+    id: anchor?.id || healthRows[0].id,
+    storage_used_gb: storageRow ? toNumber(storageRow.current_usage) : null,
+    storage_total_gb: storageRow ? toNumber(storageRow.max_limit) : null,
+    database_connections: latestMetric(healthRows, 'active_connections'),
+    active_users: latestMetric(healthRows, 'active_users'),
+    timestamp: anchor?.created_at || healthRows[0].created_at,
+    created_at: anchor?.created_at || healthRows[0].created_at
+  }];
+};
+
 export const useRealTimeSystemMetrics = () => {
-  const [realtimeSystemData, setRealtimeSystemData] = useState<SystemMetrics[]>([]);
-  const [realtimeResourceData, setRealtimeResourceData] = useState<ResourceMetrics[]>([]);
+  const [realtimeTick, setRealtimeTick] = useState(0);
 
-  // Fetch system health metrics with proper error handling
-  const { data: systemMetrics, isLoading: systemLoading, error: systemError } = useQuery({
+  // Fetch the most recent stored health metric rows (newest first)
+  const { data: healthRows, isLoading: systemLoading, error: systemError, refetch: refetchSystem } = useQuery({
     queryKey: ['real-time-system-metrics'],
-    queryFn: async () => {
-      console.log('Fetching real-time system metrics...');
-      
-      try {
-        const { data, error } = await supabase
-          .from('system_health_metrics')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(10);
+    queryFn: async (): Promise<HealthMetricRow[]> => {
+      const { data, error } = await supabase
+        .from('system_health_metrics')
+        .select('id, metric_name, value, created_at')
+        .order('created_at', { ascending: false })
+        .limit(60);
 
-        if (error) {
-          console.warn('Could not fetch system health metrics:', error);
-          return generateMockSystemMetrics();
-        }
-
-        // Transform the actual data to match our interface - using 'value' column name
-        return data?.map(item => ({
-          id: item.id,
-          cpu_usage: item.metric_name === 'cpu_usage' ? Number(item.value) : Math.round(20 + Math.random() * 60),
-          memory_usage: item.metric_name === 'memory_usage' ? Number(item.value) : Math.round(30 + Math.random() * 50),
-          disk_usage: item.metric_name === 'disk_usage' ? Number(item.value) : Math.round(40 + Math.random() * 40),
-          health_score: 95,
-          timestamp: item.created_at,
-          created_at: item.created_at
-        })) || generateMockSystemMetrics();
-      } catch (error) {
-        console.warn('System health metrics query failed, using mock data:', error);
-        return generateMockSystemMetrics();
-      }
+      if (error) throw error;
+      return (data || []) as HealthMetricRow[];
     },
-    refetchInterval: 30000, // Increased to reduce server load
-    staleTime: 15000, // Increased stale time
-    refetchOnWindowFocus: false, // Prevent excessive refetching
+    refetchInterval: 30000,
+    staleTime: 15000,
+    refetchOnWindowFocus: false,
     retry: (failureCount, error) => {
       // Only retry on network errors, not on permission errors
       if (error?.message?.includes('invalid input value for enum')) {
@@ -74,44 +110,23 @@ export const useRealTimeSystemMetrics = () => {
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
   });
 
-  // Fetch resource utilization metrics with proper error handling
-  const { data: resourceMetrics, isLoading: resourceLoading, error: resourceError } = useQuery({
+  // Fetch the most recent stored resource utilization rows (newest first)
+  const { data: resourceRows, isLoading: resourceLoading, error: resourceError, refetch: refetchResource } = useQuery({
     queryKey: ['real-time-resource-metrics'],
-    queryFn: async () => {
-      console.log('Fetching real-time resource metrics...');
-      
-      try {
-        const { data, error } = await supabase
-          .from('resource_utilization')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(10);
+    queryFn: async (): Promise<ResourceRow[]> => {
+      const { data, error } = await supabase
+        .from('resource_utilization')
+        .select('id, resource_type, current_usage, max_limit, created_at')
+        .order('created_at', { ascending: false })
+        .limit(30);
 
-        if (error) {
-          console.warn('Could not fetch resource utilization:', error);
-          return generateMockResourceMetrics();
-        }
-
-        // Transform the actual data to match our interface
-        return data?.map(item => ({
-          id: item.id,
-          storage_used_gb: Math.round(item.current_usage || 100 + Math.random() * 400),
-          storage_total_gb: item.max_limit || 1000,
-          database_connections: Math.round(10 + Math.random() * 40),
-          active_users: Math.round(100 + Math.random() * 500),
-          timestamp: item.created_at,
-          created_at: item.created_at
-        })) || generateMockResourceMetrics();
-      } catch (error) {
-        console.warn('Resource utilization query failed, using mock data:', error);
-        return generateMockResourceMetrics();
-      }
+      if (error) throw error;
+      return (data || []) as ResourceRow[];
     },
-    refetchInterval: 30000, // Increased to reduce server load
-    staleTime: 15000, // Increased stale time
-    refetchOnWindowFocus: false, // Prevent excessive refetching
+    refetchInterval: 30000,
+    staleTime: 15000,
+    refetchOnWindowFocus: false,
     retry: (failureCount, error) => {
-      // Only retry on network errors, not on permission errors
       if (error?.message?.includes('invalid input value for enum')) {
         return false;
       }
@@ -120,112 +135,56 @@ export const useRealTimeSystemMetrics = () => {
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
   });
 
-  // Generate mock system metrics as fallback
-  const generateMockSystemMetrics = (): SystemMetrics[] => {
-    // Only generate mock data if we absolutely need it
-    console.warn('Using fallback system metrics - real-time data not available');
-    return [
-      {
-        id: 'mock-1',
-        cpu_usage: 45,
-        memory_usage: 62,
-        disk_usage: 38,
-        health_score: 95,
-        timestamp: new Date().toISOString(),
-        created_at: new Date().toISOString()
-      }
-    ];
-  };
-
-  // Generate mock resource metrics as fallback
-  const generateMockResourceMetrics = (): ResourceMetrics[] => {
-    // Only generate mock data if we absolutely need it
-    console.warn('Using fallback resource metrics - real-time data not available');
-    return [
-      {
-        id: 'mock-1',
-        storage_used_gb: 256,
-        storage_total_gb: 1000,
-        database_connections: 24,
-        active_users: 342,
-        timestamp: new Date().toISOString(),
-        created_at: new Date().toISOString()
-      }
-    ];
-  };
-
-  // Set up real-time subscriptions with error handling
+  // Real-time: when a new row is stored, re-read the stored rows.
   useEffect(() => {
-    // Only set up subscriptions if we have successfully authenticated
-    if (!systemError && !resourceError) {
-      console.log('Setting up real-time system metrics subscriptions...');
-      
-      const systemChannel = supabase
-        .channel('system-metrics-updates')
-        .on('postgres_changes', {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'system_health_metrics'
-        }, (payload) => {
-          console.log('New system metric:', payload);
-          const newMetric: SystemMetrics = {
-            id: payload.new.id,
-            cpu_usage: payload.new.metric_name === 'cpu_usage' ? Number(payload.new.value) : Math.round(20 + Math.random() * 60),
-            memory_usage: payload.new.metric_name === 'memory_usage' ? Number(payload.new.value) : Math.round(30 + Math.random() * 50),
-            disk_usage: payload.new.metric_name === 'disk_usage' ? Number(payload.new.value) : Math.round(40 + Math.random() * 40),
-            health_score: 95,
-            timestamp: payload.new.created_at,
-            created_at: payload.new.created_at
-          };
-          setRealtimeSystemData(prev => [newMetric, ...prev.slice(0, 9)]);
-        })
-        .on('postgres_changes', {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'resource_utilization'
-        }, (payload) => {
-          console.log('New resource metric:', payload);
-          const newMetric: ResourceMetrics = {
-            id: payload.new.id,
-            storage_used_gb: Math.round(payload.new.current_usage || 100 + Math.random() * 400),
-            storage_total_gb: payload.new.max_limit || 1000,
-            database_connections: Math.round(10 + Math.random() * 40),
-            active_users: Math.round(100 + Math.random() * 500),
-            timestamp: payload.new.created_at,
-            created_at: payload.new.created_at
-          };
-          setRealtimeResourceData(prev => [newMetric, ...prev.slice(0, 9)]);
-        })
-        .subscribe();
+    if (systemError || resourceError) return;
 
-      return () => {
-        console.log('Cleaning up real-time system subscriptions...');
-        supabase.removeChannel(systemChannel);
-      };
-    }
-  }, [systemError, resourceError]);
+    const systemChannel = supabase
+      .channel('system-metrics-updates')
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'system_health_metrics'
+      }, () => {
+        setRealtimeTick(tick => tick + 1);
+        refetchSystem();
+      })
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'resource_utilization'
+      }, () => {
+        setRealtimeTick(tick => tick + 1);
+        refetchResource();
+      })
+      .subscribe();
 
-  // Merge static and real-time data
-  const mergedSystemData = realtimeSystemData.length > 0 ? realtimeSystemData : systemMetrics || [];
-  const mergedResourceData = realtimeResourceData.length > 0 ? realtimeResourceData : resourceMetrics || [];
+    return () => {
+      supabase.removeChannel(systemChannel);
+    };
+  }, [systemError, resourceError, refetchSystem, refetchResource]);
 
-  // Calculate current metrics with fallbacks
-  const currentSystemMetric = mergedSystemData[0];
-  const currentResourceMetric = mergedResourceData[0];
+  const systemMetrics = buildSystemMetrics(healthRows || []);
+  const resourceMetrics = buildResourceMetrics(resourceRows || [], healthRows || []);
+
+  const currentSystemMetric = systemMetrics[0];
+  const currentResourceMetric = resourceMetrics[0];
 
   return {
-    systemMetrics: mergedSystemData,
-    resourceMetrics: mergedResourceData,
-    currentCpuUsage: currentSystemMetric?.cpu_usage || 45,
-    currentMemoryUsage: currentSystemMetric?.memory_usage || 62,
-    currentDiskUsage: currentSystemMetric?.disk_usage || 38,
-    currentHealthScore: currentSystemMetric?.health_score || 95,
-    currentStorageUsed: currentResourceMetric?.storage_used_gb || 256,
-    currentStorageTotal: currentResourceMetric?.storage_total_gb || 1000,
-    currentActiveUsers: currentResourceMetric?.active_users || 342,
+    systemMetrics,
+    resourceMetrics,
+    // null means "no stored value" - the screen must show that, not a number.
+    currentCpuUsage: currentSystemMetric?.cpu_usage ?? null,
+    currentMemoryUsage: currentSystemMetric?.memory_usage ?? null,
+    currentDiskUsage: currentSystemMetric?.disk_usage ?? null,
+    currentHealthScore: currentSystemMetric?.health_score ?? null,
+    currentStorageUsed: currentResourceMetric?.storage_used_gb ?? null,
+    currentStorageTotal: currentResourceMetric?.storage_total_gb ?? null,
+    currentActiveUsers: currentResourceMetric?.active_users ?? null,
+    lastUpdatedAt: currentSystemMetric?.created_at ?? currentResourceMetric?.created_at ?? null,
+    hasData: systemMetrics.length > 0 || resourceMetrics.length > 0,
     isLoading: systemLoading || resourceLoading,
-    hasRealtimeUpdates: realtimeSystemData.length > 0 || realtimeResourceData.length > 0,
+    hasRealtimeUpdates: realtimeTick > 0,
     error: systemError || resourceError
   };
 };
-

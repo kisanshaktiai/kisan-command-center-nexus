@@ -1,2 +1,2 @@
 # Architecture rules
-- Keep shared RAG gateway recovery in `_shared/ragAdmin.ts` for both entrypoints; recover worker-limit failures only against the exact uploaded file and nonterminal document states to avoid altering completed documents.
+- Keep shared RAG gateway recovery in `_shared/ragAdmin.ts` for both entrypoints; recover worker-limit failures only against the exact uploaded file and nonterminal document states to avoid altering completed documents.- Master Products list loads the full catalog in 1000-row batches and filters/pages in the browser via `src/lib/masterProductFilters.ts`; the "content" filter searches JSON ingredient data the API cannot filter server-side.

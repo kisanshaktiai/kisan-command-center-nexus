@@ -14,14 +14,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Loader2, Mail, RefreshCw, Send, Shield, UserPlus, XCircle, CheckCircle2, Clock } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { usePlatformRoleCatalogue } from '@/hooks/usePlatformAccess';
+import { PLATFORM_MODULES } from '@/lib/access/platformModules';
 
-type Role = 'admin' | 'platform_admin' | 'super_admin';
-const ROLES: { value: Role; label: string; desc: string }[] = [
-  { value: 'super_admin', label: 'Super Admin', desc: 'Full control: tenants, billing, admins, AI, governance' },
-  { value: 'platform_admin', label: 'Platform Admin', desc: 'Portal access; server actions are super-admin only today' },
-  { value: 'admin', label: 'Admin', desc: 'Portal access; server actions are super-admin only today' },
-];
-const roleLabel = (r: string) => ROLES.find((x) => x.value === r)?.label ?? r;
+// Role keys come from the database role catalogue (platform_roles).
+type Role = string;
 
 interface AdminRow {
   id: string; email: string; full_name: string | null; role: Role; is_active: boolean;
@@ -47,6 +45,15 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const AdminAccessManager: React.FC = () => {
   const qc = useQueryClient();
+  const { t } = useTranslation('admin');
+  // Roles and their modules are read from the database catalogue.
+  const { data: catalogue } = usePlatformRoleCatalogue();
+  const ALL_ROLES = (catalogue?.roles ?? []).map((r) => ({
+    value: r.role_key, label: r.display_name, desc: r.description, assignable: r.is_assignable,
+  }));
+  // Only roles that can be given to a user today are offered in the pickers.
+  const ROLES = ALL_ROLES.filter((r) => r.assignable);
+  const roleLabel = (r: string) => ALL_ROLES.find((x) => x.value === r)?.label ?? r;
   const { data, isLoading, refetch, isFetching, error } = useQuery({
     queryKey: ['admin-directory'],
     queryFn: () => call<{ admins: AdminRow[]; invites: InviteRow[]; caller_id: string }>({ action: 'admin_list' }),
@@ -214,27 +221,33 @@ export const AdminAccessManager: React.FC = () => {
 
         <TabsContent value="rights">
           <Card>
-            <CardHeader><CardTitle className="flex items-center gap-2"><Shield className="w-5 h-5" />What each role can do</CardTitle>
-              <CardDescription>Enforced on the server for every action; the screen only mirrors it.</CardDescription></CardHeader>
+            <CardHeader><CardTitle className="flex items-center gap-2"><Shield className="w-5 h-5" />{t('access.rightsTitle')}</CardTitle>
+              <CardDescription>{t('access.rightsDescription')}</CardDescription></CardHeader>
             <CardContent className="overflow-x-auto">
               <Table>
-                <TableHeader><TableRow><TableHead>Capability</TableHead>{ROLES.map((r) => <TableHead key={r.value}>{r.label}</TableHead>)}</TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>{t('access.module')}</TableHead>{ALL_ROLES.map((r) => (
+                  <TableHead key={r.value}>
+                    <div>{r.label}</div>
+                    {!r.assignable && <div className="text-xs font-normal text-muted-foreground">{t('access.notAssignableYet')}</div>}
+                  </TableHead>
+                ))}</TableRow></TableHeader>
                 <TableBody>
-                  {[
-                    ['Sign in to the admin portal', true, true, true],
-                    ['Manage tenants, onboarding, domains', true, false, false],
-                    ['Billing, payments, payouts', true, false, false],
-                    ['Invite / revoke admins, change roles', true, false, false],
-                    ['AI control, governance, knowledge base', true, false, false],
-                    ['Send emails & platform monitoring', true, false, false],
-                  ].map(([cap, ...vals]) => (
-                    <TableRow key={cap as string}><TableCell>{cap}</TableCell>
-                      {vals.map((v, idx) => <TableCell key={idx}>{v ? <CheckCircle2 className="w-4 h-4 text-primary" /> : <XCircle className="w-4 h-4 text-muted-foreground" />}</TableCell>)}
+                  {PLATFORM_MODULES.map((moduleKey) => (
+                    <TableRow key={moduleKey}><TableCell>{t(`access.modules.${moduleKey}`)}</TableCell>
+                      {ALL_ROLES.map((r) => {
+                        const allowed = (catalogue?.modulesByRole?.[r.value] ?? []).includes(moduleKey);
+                        return <TableCell key={r.value}>{allowed ? <CheckCircle2 className="w-4 h-4 text-primary" /> : <XCircle className="w-4 h-4 text-muted-foreground" />}</TableCell>;
+                      })}
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
-              <p className="text-xs text-muted-foreground mt-3">Safeguards: you can’t change your own role or access, the last active super admin can’t be demoted or revoked, invites are single-use and expire in 24 hours, and every change is recorded in the admin audit log.</p>
+              <div className="mt-4 space-y-1">
+                {ALL_ROLES.map((r) => (
+                  <p key={r.value} className="text-xs text-muted-foreground"><span className="font-medium text-foreground">{r.label}:</span> {r.desc}</p>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground mt-3">{t('access.serverNote')}</p>
             </CardContent>
           </Card>
         </TabsContent>

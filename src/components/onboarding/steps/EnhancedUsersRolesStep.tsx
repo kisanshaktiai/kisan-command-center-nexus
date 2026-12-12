@@ -48,11 +48,18 @@ const roleOptions = [
     color: 'text-blue-600'
   },
   {
-    value: 'tenant_user',
-    label: 'Tenant User',
-    description: 'Standard user access to core features',
+    value: 'tenant_manager',
+    label: 'Tenant Manager',
+    description: 'Manage farmers and day-to-day operations',
     icon: User,
     color: 'text-green-600'
+  },
+  {
+    value: 'tenant_viewer',
+    label: 'Tenant Viewer',
+    description: 'Read-only access to tenant data',
+    icon: User,
+    color: 'text-muted-foreground'
   }
 ];
 
@@ -73,7 +80,7 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
     firstName: '',
     lastName: '',
     email: '',
-    role: 'tenant_user'
+    role: 'tenant_viewer'
   });
 
   // Real-time email validation
@@ -124,9 +131,10 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
         return {
           id: invitation.id,
           email: invitation.email,
-          first_name: metadata?.first_name || '',
-          last_name: metadata?.last_name || '',
-          role: metadata?.role || 'tenant_user',
+          // user-invitations stores these in their own columns.
+          first_name: invitation.first_name || metadata?.first_name || '',
+          last_name: invitation.last_name || metadata?.last_name || '',
+          role: invitation.role || metadata?.role || 'tenant_viewer',
           status: invitation.status,
           created_at: invitation.created_at,
           sent_at: invitation.sent_at,
@@ -158,26 +166,9 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
         throw new Error('User not authenticated');
       }
 
-      // Comprehensive validation via backend
-      console.log('Validating invitation before sending...');
-      const { data: validation, error: validationError } = await supabase.functions.invoke('validate-user-invitation', {
-        body: {
-          email: newUser.email,
-          tenantId,
-          invitationType: 'user',
-          role: newUser.role
-        }
-      });
-
-      if (validationError) {
-        throw new Error(`Validation failed: ${validationError.message}`);
-      }
-
-      if (!validation.isValid) {
-        showError(validation.issues.join('. '));
-        setIsSending(null);
-        return;
-      }
+      // The send action below runs the full invitation checks on the server and
+      // returns any problem as its error (the old validate-user-invitation
+      // function is not deployed).
 
       const inviterName = user.user_metadata?.full_name || 'Team Admin';
 
@@ -197,7 +188,11 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
         }
       });
 
-      if (error) throw error;
+      if (error) {
+        let msg = error.message;
+        try { const ctx = await (error as any).context?.json?.(); if (ctx?.error) msg = ctx.error; } catch { /* ignore */ }
+        throw new Error(msg);
+      }
 
       if (!data.success) {
         throw new Error(data.error || 'Failed to send invitation');
@@ -210,7 +205,7 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
         firstName: '',
         lastName: '',
         email: '',
-        role: 'tenant_user'
+        role: 'tenant_viewer'
       });
       setIsDialogOpen(false);
       
@@ -246,11 +241,17 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
           role: invitation.role,
           tenantName: tenantData?.name || 'Your Organization',
           inviterName,
-          userId: user.id
+          userId: user.id,
+          // Only a fresh set-password e-mail; the login and membership already exist.
+          resend: true
         }
       });
 
-      if (error) throw error;
+      if (error) {
+        let msg = error.message;
+        try { const ctx = await (error as any).context?.json?.(); if (ctx?.error) msg = ctx.error; } catch { /* ignore */ }
+        throw new Error(msg);
+      }
 
       if (!data.success) {
         throw new Error(data.error || 'Failed to resend invitation');
@@ -268,18 +269,29 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
 
   const handleCancelInvitation = async (invitationId: string) => {
     try {
-      const { error } = await supabase
-        .from('user_invitations')
-        .update({ status: 'cancelled' })
-        .eq('id', invitationId);
+      setIsSending(invitationId);
+
+      // Cancellation must go through the server so tenant authorization,
+      // invite status, membership revocation and session invalidation are enforced.
+      const { data, error } = await supabase.functions.invoke('user-invitations', {
+        body: {
+          action: 'tenant_cancel',
+          inviteId: invitationId,
+        },
+      });
 
       if (error) throw error;
+      if (!data?.success) {
+        throw new Error(data?.error || 'Failed to cancel invitation');
+      }
 
-      showSuccess('Invitation cancelled');
+      showSuccess('Invitation cancelled and tenant access revoked');
       await loadInvitations();
     } catch (error) {
       console.error('Error cancelling invitation:', error);
-      showError('Failed to cancel invitation');
+      showError(error instanceof Error ? error.message : 'Failed to cancel invitation');
+    } finally {
+      setIsSending(null);
     }
   };
 
@@ -311,7 +323,7 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
   };
 
   const getRoleInfo = (role: string) => {
-    return roleOptions.find(option => option.value === role) || roleOptions[2];
+    return roleOptions.find(option => option.value === role) || roleOptions[roleOptions.length - 1];
   };
 
   const handleComplete = () => {
@@ -598,7 +610,7 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             {roleOptions.map((role) => {
               const Icon = role.icon;
               return (
@@ -623,10 +635,17 @@ export const EnhancedUsersRolesStep: React.FC<EnhancedUsersRolesStepProps> = ({
                         <div className="text-xs text-green-600">✓ View all data</div>
                       </>
                     )}
-                    {role.value === 'tenant_user' && (
+                    {role.value === 'tenant_manager' && (
                       <>
-                        <div className="text-xs text-green-600">✓ Access core features</div>
-                        <div className="text-xs text-green-600">✓ Manage own data</div>
+                        <div className="text-xs text-green-600">✓ Manage farmers and operations</div>
+                        <div className="text-xs text-green-600">✓ View reports</div>
+                        <div className="text-xs text-gray-500">✗ Cannot manage users</div>
+                      </>
+                    )}
+                    {role.value === 'tenant_viewer' && (
+                      <>
+                        <div className="text-xs text-green-600">✓ View tenant data</div>
+                        <div className="text-xs text-gray-500">✗ Cannot change data</div>
                         <div className="text-xs text-gray-500">✗ Cannot manage users</div>
                       </>
                     )}

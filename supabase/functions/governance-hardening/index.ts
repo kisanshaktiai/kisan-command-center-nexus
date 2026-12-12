@@ -46,7 +46,9 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    const { data: isAdmin } = await supabase.rpc("is_super_admin");
+    // The role check must run as the caller. On the service-role client auth.uid()
+    // is NULL, so is_super_admin() was always false and every call got 403.
+    const { data: isAdmin } = await userClient.rpc("is_super_admin");
     if (!isAdmin) {
       return new Response(JSON.stringify({ error: "forbidden" }), {
         status: 403,

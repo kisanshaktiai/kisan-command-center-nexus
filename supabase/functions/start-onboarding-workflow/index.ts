@@ -37,7 +37,7 @@ const handler = async (req: Request): Promise<Response> => {
     // Check if tenant exists
     const { data: tenant, error: tenantError } = await supabase
       .from('tenants')
-      .select('name, subscription_plan, status, type')
+      .select('name, subscription_plan, status, type, onboarding_completed')
       .eq('id', tenantId)
       .single();
 
@@ -48,15 +48,44 @@ const handler = async (req: Request): Promise<Response> => {
 
     console.log('Tenant found:', tenant.name, 'Plan:', tenant.subscription_plan, 'Type:', tenant.type);
 
+    // Onboarding is done once. A tenant whose onboarding is complete gets no new workflow,
+    // neither from Start nor from Restart (before, both made a new one for an active tenant).
+    if (tenant.onboarding_completed === true) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          code: 'TENANT_ALREADY_ONBOARDED',
+          error: 'This tenant has already completed onboarding.'
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+
     // Check for existing workflow
     let workflow = null;
-    if (!forceNew) {
+    if (forceNew) {
+      // Restart: the open workflow is kept (status 'cancelled'), never deleted, and a
+      // new one is built from the step templates below - the same behaviour the old
+      // start_onboarding_workflow(p_force_new => true) database function had.
+      const { error: cancelError } = await supabase
+        .from('onboarding_workflows')
+        .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+        .eq('tenant_id', tenantId)
+        .not('status', 'in', '(completed,cancelled)');
+      if (cancelError) {
+        console.error('Failed to close the previous workflow:', cancelError);
+        throw new Error(`Failed to close the previous workflow: ${cancelError.message}`);
+      }
+    } else {
+      // The tenant's latest open workflow. Cancelled ones (kept from a restart) are not reused.
       const { data: existingWorkflow } = await supabase
         .from('onboarding_workflows')
         .select('*')
         .eq('tenant_id', tenantId)
-        .neq('status', 'completed')
-        .single();
+        .not('status', 'in', '(completed,cancelled)')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
       if (existingWorkflow) {
         console.log('Found existing template-based workflow:', existingWorkflow.id);

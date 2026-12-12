@@ -96,5 +96,8 @@ export const useTenantPageState = (options: UseTenantPageStateOptions = {}) => {
     handleDetailsEdit,
     handleEditTenant,
     handleSaveTenant,
+    // Tenants are never deleted: the card / list action suspends or reactivates.
+    handleSuspendTenant: actions.handleDeleteTenant,
+    handleReactivateTenant: actions.handleReactivateTenant,
   };
 };

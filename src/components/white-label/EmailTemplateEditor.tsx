@@ -201,6 +201,7 @@ export const EmailTemplateEditor: React.FC<EmailTemplateEditorProps> = ({
                 srcDoc={template.html_template || '<p>No content</p>'}
                 className="w-full h-[400px]"
                 title="Email Preview"
+                sandbox=""
               />
             </div>
           </div>

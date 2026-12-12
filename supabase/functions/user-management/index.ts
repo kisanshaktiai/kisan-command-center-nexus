@@ -88,7 +88,11 @@ const handler = async (req: Request): Promise<Response> => {
 
     // SECURITY: privileged operations must prove the caller is an active
     // super_admin (verify_jwt=false + service-role client bypasses RLS).
-    const PRIVILEGED = new Set(['update', 'deactivate', 'list', 'register']);
+    // SEC-21: check-exists and get-by-email/get disclosed whether an e-mail is
+    // registered (and whether it is an admin) to unauthenticated callers. Every
+    // caller of those routes in the portal is a signed-in super admin, so they
+    // are now behind the same guard.
+    const PRIVILEGED = new Set(['update', 'deactivate', 'list', 'register', 'check-exists', 'get-by-email', 'get']);
     let caller: Caller | null = null;
     if (PRIVILEGED.has(operation)) {
       try {

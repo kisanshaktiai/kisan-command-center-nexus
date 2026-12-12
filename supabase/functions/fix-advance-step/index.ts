@@ -57,12 +57,49 @@ const handler = async (req: Request): Promise<Response> => {
       throw new Error('Onboarding step not found');
     }
 
+    // A cancelled workflow (replaced by Restart) or a completed one (tenant activated) is
+    // closed: its steps are history and saving them would change the tenant again.
+    const { data: workflow, error: workflowError } = await supabase
+      .from('onboarding_workflows')
+      .select('status')
+      .eq('id', currentStep.workflow_id)
+      .single();
+
+    if (workflowError || !workflow) {
+      console.error('Workflow not found:', workflowError);
+      throw new Error('Onboarding workflow not found');
+    }
+
+    if (workflow.status === 'cancelled' || workflow.status === 'completed') {
+      // Nothing to change: e.g. the Go Live step, which activate_tenant already completed.
+      if (workflow.status === 'completed' && currentStep.step_status === newStatus) {
+        return new Response(
+          JSON.stringify({ success: true, step: currentStep, unchanged: true }),
+          { status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          success: false,
+          code: 'WORKFLOW_CLOSED',
+          error: workflow.status === 'cancelled'
+            ? 'This onboarding was replaced by a restart; its steps cannot be changed.'
+            : 'This onboarding is completed; its steps cannot be changed.'
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+
     // Update the step
     const { data: updatedStep, error: updateError } = await supabase
       .from('onboarding_steps')
       .update({
         step_status: newStatus,
         step_data: { ...currentStep.step_data, ...stepData },
+        // When the step was completed. Kept as it is when a completed step is saved again.
+        completed_at: newStatus === 'completed'
+          ? (currentStep.completed_at || new Date().toISOString())
+          : null,
         updated_at: new Date().toISOString()
       })
       .eq('id', stepId)
@@ -74,26 +111,9 @@ const handler = async (req: Request): Promise<Response> => {
       throw new Error(`Failed to update step: ${updateError.message}`);
     }
 
-    // Update workflow progress if step is completed
-    if (newStatus === 'completed') {
-      const { data: allSteps } = await supabase
-        .from('onboarding_steps')
-        .select('step_status')
-        .eq('workflow_id', currentStep.workflow_id);
-
-      if (allSteps) {
-        const completedSteps = allSteps.filter(s => s.step_status === 'completed').length;
-        const nextStep = allSteps.find(s => s.step_status === 'pending');
-        
-        await supabase
-          .from('onboarding_workflows')
-          .update({
-            current_step: nextStep ? currentStep.step_number + 1 : currentStep.step_number,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', currentStep.workflow_id);
-      }
-    }
+    // The workflow's current step, status and completion time are set by the database
+    // trigger trg_update_workflow_progress on onboarding_steps. This function used to write
+    // current_step a second time (step number + 1), which pushed it past the last step.
 
     console.log('Step updated successfully:', updatedStep.id);
 

@@ -182,7 +182,13 @@ serve(async (req) => {
       });
     }
 
-    console.log('Conversion function result:', conversionResult);
+    // Security (SEC-22): the result carries a temporary password, so only the
+    // non-secret fields are logged.
+    console.log('Conversion function result:', {
+      success: conversionResult?.success,
+      tenant_id: conversionResult?.tenant_id,
+      is_recovery: conversionResult?.is_recovery
+    });
 
     // Check if the database function returned an error
     if (!conversionResult.success) {

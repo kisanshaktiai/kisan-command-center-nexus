@@ -125,7 +125,7 @@ export const AdminInviteRegistration: React.FC<AdminInviteRegistrationProps> = (
       // Show success and redirect to login
       onComplete();
       setTimeout(() => {
-        navigate('/login');
+        navigate('/auth');
       }, 2000);
     } catch (err) {
       console.error('Registration error:', err);
@@ -155,7 +155,7 @@ export const AdminInviteRegistration: React.FC<AdminInviteRegistrationProps> = (
           <CardDescription>{error}</CardDescription>
         </CardHeader>
         <CardContent>
-          <Button onClick={() => navigate('/login')} className="w-full">
+          <Button onClick={() => navigate('/auth')} className="w-full">
             Go to Login
           </Button>
         </CardContent>

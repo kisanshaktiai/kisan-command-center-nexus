@@ -369,6 +369,7 @@ export const EmailTemplatesPanel: React.FC<EmailTemplatesPanelProps> = ({
                   )}
                   className="w-full h-[600px]"
                   title="Email Preview"
+                  sandbox=""
                 />
               </div>
             )}

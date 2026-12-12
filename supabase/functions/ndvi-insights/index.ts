@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { requireSuperAdmin, withCors } from "../_shared/requireSuperAdmin.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -24,6 +25,16 @@ interface TenantPayload {
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+
+  // Security (SEC-07): this function reads any land or tenant with the service
+  // role and spends AI credits, so the caller must be a verified super admin
+  // (or a server-side caller presenting the service-role key).
+  try {
+    await requireSuperAdmin(req);
+  } catch (e) {
+    if (e instanceof Response) return withCors(e, corsHeaders);
+    throw e;
+  }
 
   try {
     if (!LOVABLE_API_KEY) {

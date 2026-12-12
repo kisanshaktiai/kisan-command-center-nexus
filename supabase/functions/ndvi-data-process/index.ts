@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { getCorsHeaders, handleCors } from '../_shared/cors.ts';
+import { requireSuperAdmin, withCors } from '../_shared/requireSuperAdmin.ts';
 
 // FastAPI Worker v1.8.2 endpoints
 const WORKER_BASE_URL = 'https://tile-fetch-worker.onrender.com';
@@ -113,6 +114,15 @@ serve(async (req) => {
   // Handle CORS preflight
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
+
+  // Security (SEC-08): this function triggers the external tile worker. Only a
+  // verified super admin, or a scheduler presenting the service-role key, may call it.
+  try {
+    await requireSuperAdmin(req);
+  } catch (e) {
+    if (e instanceof Response) return withCors(e, getCorsHeaders(req));
+    throw e;
+  }
 
   try {
     console.log('[ndvi-data-process] Request received');

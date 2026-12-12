@@ -1,5 +1,6 @@
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,45 +10,33 @@ import { BrandingPreview } from './BrandingPreview';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { BrandingSuggestionsDialog } from '@/components/white-label/BrandingSuggestionsDialog';
+import { hslTokenToHex, type PresetTheme } from '@/lib/whitelabel-types/themeMapping';
 
 interface TenantFormBrandingProps {
   formData: any;
   onChange?: (field: string, value: any) => void;
 }
 
-// 5 World-class mobile app color themes
-const colorThemes = [
-  {
-    name: 'Ocean Blue',
-    primary: '#0ea5e9',
-    secondary: '#0284c7',
-    description: 'Professional and trustworthy'
-  },
-  {
-    name: 'Forest Green',
-    primary: '#10b981',
-    secondary: '#059669',
-    description: 'Natural and growth-focused'
-  },
-  {
-    name: 'Royal Purple',
-    primary: '#8b5cf6',
-    secondary: '#7c3aed',
-    description: 'Premium and innovative'
-  },
-  {
-    name: 'Sunset Orange',
-    primary: '#f97316',
-    secondary: '#ea580c',
-    description: 'Energetic and creative'
-  },
-  {
-    name: 'Rose Pink',
-    primary: '#ec4899',
-    secondary: '#db2777',
-    description: 'Modern and friendly'
+// The theme list is the platform's master theme catalogue (table master_themes,
+// managed on the Master Themes page). Nothing is hard-coded here.
+interface CatalogueTheme {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  theme: PresetTheme;
+  is_default: boolean;
+  sort_order: number;
+}
+
+const themeHex = (token: string | undefined): string | null => {
+  if (!token) return null;
+  try {
+    return hslTokenToHex(token);
+  } catch {
+    return null;
   }
-];
+};
 
 export const TenantFormBranding: React.FC<TenantFormBrandingProps> = ({ formData, onChange }) => {
   const [logoPreview, setLogoPreview] = useState<string | null>(formData.branding?.logo_url || null);
@@ -75,10 +64,38 @@ export const TenantFormBranding: React.FC<TenantFormBrandingProps> = ({ formData
     onChange?.(`branding.${field}`, value);
   };
 
-  const applyTheme = (theme: typeof colorThemes[0]) => {
-    onChange?.('branding.primary_color', theme.primary);
-    onChange?.('branding.secondary_color', theme.secondary);
+  // master_themes is not in the generated Supabase types yet (same pattern as the
+  // Master Themes and Tenant Themes pages).
+  const { data: masterThemes = [], isLoading: themesLoading, error: themesError } = useQuery({
+    queryKey: ['master-themes-catalogue'],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('master_themes' as any)
+        .select('id, slug, name, description, theme, is_default, sort_order')
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true });
+      if (error) throw error;
+      return (data || []) as unknown as CatalogueTheme[];
+    },
+  });
+
+  const selectedThemeId: string | undefined = formData.branding?.master_theme_id;
+
+  const applyTheme = (theme: CatalogueTheme) => {
+    onChange?.('branding.master_theme_id', theme.id);
+    const primary = themeHex(theme.theme?.core?.primary);
+    const secondary = themeHex(theme.theme?.core?.secondary);
+    if (primary) onChange?.('branding.primary_color', primary);
+    if (secondary) onChange?.('branding.secondary_color', secondary);
   };
+
+  // Start from the platform's default theme when nothing has been chosen yet.
+  useEffect(() => {
+    if (selectedThemeId || masterThemes.length === 0) return;
+    const defaultTheme = masterThemes.find(t => t.is_default) || masterThemes[0];
+    if (defaultTheme) applyTheme(defaultTheme);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [masterThemes, selectedThemeId]);
 
   const handleGenerateSuggestions = async () => {
     setIsGenerating(true);
@@ -239,42 +256,62 @@ export const TenantFormBranding: React.FC<TenantFormBrandingProps> = ({ formData
               <Smartphone className="h-4 w-4" />
               <Label className="text-sm font-semibold">Mobile App Color Themes</Label>
             </div>
+            {themesLoading && (
+              <p className="text-sm text-muted-foreground flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading themes...
+              </p>
+            )}
+            {!themesLoading && (themesError || masterThemes.length === 0) && (
+              <p className="text-sm text-muted-foreground">
+                No active theme is available in the master theme catalogue.
+              </p>
+            )}
             <div className="grid grid-cols-1 gap-3">
-              {colorThemes.map((theme, index) => (
-                <div
-                  key={index}
-                  className="flex items-center justify-between p-3 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer"
-                  onClick={() => applyTheme(theme)}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="flex gap-1">
-                      <div
-                        className="w-4 h-4 rounded-full border"
-                        style={{ backgroundColor: theme.primary }}
-                      />
-                      <div
-                        className="w-4 h-4 rounded-full border"
-                        style={{ backgroundColor: theme.secondary }}
-                      />
-                    </div>
-                    <div>
-                      <p className="font-medium text-sm">{theme.name}</p>
-                      <p className="text-xs text-muted-foreground">{theme.description}</p>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      applyTheme(theme);
-                    }}
+              {masterThemes.map((theme) => {
+                const primary = themeHex(theme.theme?.core?.primary);
+                const secondary = themeHex(theme.theme?.core?.secondary);
+                const isSelected = selectedThemeId === theme.id;
+                return (
+                  <div
+                    key={theme.id}
+                    className={`flex items-center justify-between p-3 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer ${
+                      isSelected ? 'border-primary bg-muted/50' : ''
+                    }`}
+                    onClick={() => applyTheme(theme)}
                   >
-                    Apply
-                  </Button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-3">
+                      <div className="flex gap-1">
+                        <div
+                          className="w-4 h-4 rounded-full border"
+                          style={primary ? { backgroundColor: primary } : undefined}
+                        />
+                        <div
+                          className="w-4 h-4 rounded-full border"
+                          style={secondary ? { backgroundColor: secondary } : undefined}
+                        />
+                      </div>
+                      <div>
+                        <p className="font-medium text-sm">{theme.name}</p>
+                        {theme.description && (
+                          <p className="text-xs text-muted-foreground">{theme.description}</p>
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant={isSelected ? 'default' : 'outline'}
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        applyTheme(theme);
+                      }}
+                    >
+                      {isSelected ? 'Selected' : 'Apply'}
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

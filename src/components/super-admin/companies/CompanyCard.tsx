@@ -1,3 +1,4 @@
+import { SecurityUtils } from '@/utils/security';
 import React from 'react';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -171,7 +172,7 @@ export const CompanyCard: React.FC<CompanyCardProps> = ({
             <div className="flex items-center gap-2 text-muted-foreground">
               <Globe className="h-3.5 w-3.5" />
               <a 
-                href={company.website} 
+                href={SecurityUtils.safeExternalUrl(company.website)} 
                 target="_blank" 
                 rel="noopener noreferrer"
                 className="truncate hover:text-primary transition-colors"

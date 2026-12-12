@@ -9,9 +9,10 @@ import { useNotifications } from '@/hooks/useNotifications';
 
 interface BillingPlanStepProps {
   tenantId: string;
-  onComplete: (data: any) => void;
+  onComplete: (data: any) => void | Promise<void>;
   data: any;
   onDataChange: (data: any) => void;
+  tenantInfo?: { subscription_plan?: string | null } | null;
 }
 
 const plans = [
@@ -69,9 +70,13 @@ export const BillingPlanStep: React.FC<BillingPlanStepProps> = ({
   tenantId,
   onComplete,
   data,
-  onDataChange
+  onDataChange,
+  tenantInfo
 }) => {
-  const [selectedPlan, setSelectedPlan] = useState(data.selectedPlan || '');
+  // The plan saved in this step, else the plan the tenant already has.
+  const [selectedPlan, setSelectedPlan] = useState(
+    data.selectedPlan || (plans.some(plan => plan.id === tenantInfo?.subscription_plan) ? tenantInfo?.subscription_plan : '') || ''
+  );
   const [billingInterval, setBillingInterval] = useState(data.billingInterval || 'monthly');
   const { showSuccess, showError } = useNotifications();
 
@@ -88,24 +93,40 @@ export const BillingPlanStep: React.FC<BillingPlanStepProps> = ({
         return;
       }
 
+      // Keep what is already stored in the tenant's metadata (created_via,
+      // correlation_id, ...); before, this update replaced it all.
+      const { data: current, error: readError } = await supabase
+        .from('tenants')
+        .select('metadata')
+        .eq('id', tenantId)
+        .single();
+      if (readError) throw readError;
+
       // Update tenant with selected plan
-      const { error } = await supabase
+      const { data: saved, error } = await supabase
         .from('tenants')
         .update({
           subscription_plan: selectedPlan,
           metadata: {
+            ...((current?.metadata as Record<string, unknown>) || {}),
             ...data,
             billingSetup: true,
             billingInterval,
             selectedAt: new Date().toISOString()
           }
         })
-        .eq('id', tenantId);
+        .eq('id', tenantId)
+        .select('id');
 
       if (error) throw error;
+      // Row-level security answers an update it does not allow with no rows and no error;
+      // before, that case was reported as saved.
+      if (!saved || saved.length === 0) {
+        throw new Error('The tenant record was not updated');
+      }
 
       showSuccess('Subscription plan selected successfully');
-      onComplete({ selectedPlan, billingInterval });
+      await onComplete({ selectedPlan, billingInterval });
     } catch (error) {
       console.error('Error updating subscription plan:', error);
       showError('Failed to update subscription plan');

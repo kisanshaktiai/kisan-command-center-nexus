@@ -62,7 +62,7 @@ export const useBillingAnalytics = (dateRange?: { start: string; end: string }) 
       // Fetch subscriptions data
       const { data: subscriptions, error: subsError } = await supabase
         .from('subscriptions')
-        .select('id, status, created_at, updated_at');
+        .select('id, status, amount, start_date, end_date, created_at, updated_at');
       if (subsError) throw subsError;
 
       // Fetch payouts data
@@ -83,9 +83,19 @@ export const useBillingAnalytics = (dateRange?: { start: string; end: string }) 
       
       // Calculate MRR (Monthly Recurring Revenue)
       const activeSubscriptions = subscriptions?.filter(s => s.status === 'active') || [];
+      // MRR from the stored subscription rows: each active subscription's amount is
+      // spread over the months its paid period covers (start_date to end_date).
+      // A subscription with no end date or no amount is counted as its amount per month
+      // (or 0 when no amount is stored). No placeholder figure is used.
       const mrr = activeSubscriptions.reduce((sum, sub) => {
-        // Simplified MRR calculation - would need plan data for accurate calculation
-        return sum + 100; // Placeholder
+        const amount = Number(sub.amount) || 0;
+        if (!amount) return sum;
+        const start = sub.start_date ? new Date(sub.start_date).getTime() : NaN;
+        const end = sub.end_date ? new Date(sub.end_date).getTime() : NaN;
+        const periodMonths = Number.isFinite(start) && Number.isFinite(end) && end > start
+          ? Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24 * 30.44)))
+          : 1;
+        return sum + amount / periodMonths;
       }, 0);
 
       // Calculate trend data (last 30 days)

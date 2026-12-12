@@ -139,15 +139,8 @@ const MasterCompanies: React.FC = () => {
   // Add/Update company mutation
   const saveCompanyMutation = useMutation({
     mutationFn: async (data: any) => {
-      // Map type to company_type for database
-      const dbData = {
-        ...data,
-        company_type: data.type,
-        address: data.address || {},
-        certifications: data.certifications || [],
-        metadata: data.metadata || {},
-      };
-      delete dbData.type; // Remove type field as database uses company_type
+      // The form already sends only the columns it owns (see lib/companyForm)
+      const dbData = data;
 
       if (selectedCompany) {
         const { error } = await supabase
@@ -230,6 +223,9 @@ const MasterCompanies: React.FC = () => {
   });
 
   const handleEdit = (company: MasterCompany) => {
+    // Close the quick view first: leaving it open let its close handler
+    // clear the selected company right after the edit form opened.
+    setIsQuickViewOpen(false);
     setSelectedCompany(company);
     setIsFormOpen(true);
   };
@@ -704,7 +700,7 @@ const MasterCompanies: React.FC = () => {
         isOpen={isQuickViewOpen}
         onClose={() => {
           setIsQuickViewOpen(false);
-          setSelectedCompany(null);
+          if (!isFormOpen) setSelectedCompany(null);
         }}
         onEdit={handleEdit}
         onConvertToTenant={() => selectedCompany && convertToTenantMutation.mutate(selectedCompany)}

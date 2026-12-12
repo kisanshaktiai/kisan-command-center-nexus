@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Tenant, UpdateTenantDTO, TenantStatus, SubscriptionPlan } from '@/types/tenant';
 import { tenantStatusOptions, subscriptionPlanOptions } from '@/types/tenant';
+import { useTranslation } from 'react-i18next';
 
 interface TenantEditModalProps {
   tenant: Tenant | null;
@@ -24,6 +25,7 @@ export const TenantEditModal: React.FC<TenantEditModalProps> = ({
   onSave,
   isSubmitting = false
 }) => {
+  const { t } = useTranslation('admin');
   const [formData, setFormData] = useState<UpdateTenantDTO>({
     name: '',
     status: 'active' as TenantStatus,
@@ -68,6 +70,10 @@ export const TenantEditModal: React.FC<TenantEditModalProps> = ({
 
   if (!tenant) return null;
 
+  // A trial (or pending) tenant becomes active only through onboarding Go Live, after its
+  // required steps are saved; the database refuses it from here (trg_tenant_activation_guard).
+  const activationLocked = tenant.status === 'trial' || tenant.status === 'pending_approval';
+
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
@@ -102,12 +108,21 @@ export const TenantEditModal: React.FC<TenantEditModalProps> = ({
                   </SelectTrigger>
                   <SelectContent>
                     {tenantStatusOptions.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
+                      <SelectItem
+                        key={option.value}
+                        value={option.value}
+                        disabled={activationLocked && option.value === 'active'}
+                      >
                         {option.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                {activationLocked && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {t('tenantOnboarding.activation.editStatusLocked')}
+                  </p>
+                )}
               </div>
             </div>
 
