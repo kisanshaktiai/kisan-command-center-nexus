@@ -317,13 +317,31 @@ const handler = async (req: Request): Promise<Response> => {
         return await handleValidate(supabase, body);
       }
 
+      // Tenant admins may cancel invitations for their own tenant. Resolve caller
+      // identity from the JWT; handleTenantInvitationCancel performs tenant-scoped
+      // authorization using the invitation's server-side tenant_id.
+      case 'tenant_cancel': {
+        const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\\s+/i, '').trim();
+        const { data: authData, error: authError } = token
+          ? await supabase.auth.getUser(token)
+          : { data: { user: null }, error: null };
+        if (authError || !authData?.user) {
+          return json({ success: false, error: 'Authentication required' }, 401);
+        }
+        return await handleTenantInvitationCancel(
+          supabase,
+          body,
+          { userId: authData.user.id, email: authData.user.email ?? '' },
+          req
+        );
+      }
+
       // ---- Super-admin directory & lifecycle (server-authorized) ----
       case 'admin_list':
       case 'admin_cancel':
       case 'admin_resend':
       case 'admin_set_role':
-      case 'admin_set_active':
-      case 'tenant_cancel': {
+      case 'admin_set_active': {
         let caller;
         try { caller = await requireSuperAdmin(req); } catch (e) {
           if (e instanceof Response) return withCors(e, corsHeaders);
@@ -423,103 +441,6 @@ async function handleAdminDirectory(supabase: any, action: string, body: any, ca
     return json({ success: true });
   }
 
-  if (action === 'tenant_cancel') {
-    if (!uuidRe.test(body?.inviteId || '')) return json({ error: 'Invalid invite id' }, 400);
-
-    const { data: invite, error: inviteError } = await supabase
-      .from('user_invitations')
-      .select('id, email, tenant_id, user_id, status, metadata')
-      .eq('id', body.inviteId)
-      .maybeSingle();
-
-    if (inviteError) return json({ error: inviteError.message }, 500);
-    if (!invite) return json({ error: 'Invitation not found' }, 404);
-    if (!['pending', 'sent'].includes(invite.status)) {
-      return json({ error: 'Invitation is no longer cancellable' }, 409);
-    }
-
-    const now = new Date().toISOString();
-    const { data: cancelled, error: cancelError } = await supabase
-      .from('user_invitations')
-      .update({ status: 'cancelled', updated_at: now })
-      .eq('id', invite.id)
-      .in('status', ['pending', 'sent'])
-      .select('id')
-      .maybeSingle();
-
-    if (cancelError) return json({ error: cancelError.message }, 500);
-    if (!cancelled) return json({ error: 'Invitation was changed by another request' }, 409);
-
-    if (invite.user_id) {
-      // Only deactivate the membership created for this exact invitation.
-      const { error: membershipError } = await supabase
-        .from('user_tenants')
-        .update({ is_active: false, updated_at: now })
-        .eq('user_id', invite.user_id)
-        .eq('tenant_id', invite.tenant_id)
-        .eq('metadata->>invitation_id', invite.id);
-
-      if (membershipError) {
-        console.error('[tenant_cancel] Membership revocation failed:', membershipError);
-        return json({
-          error: 'Invitation cancelled, but membership revocation failed',
-          invitationCancelled: true
-        }, 500);
-      }
-
-      // Revoke all outstanding sessions before deciding whether the account itself
-      // can be disabled. A user with another tenant/platform role keeps that identity.
-      const { error: signOutError } = await supabase.auth.admin.signOut(invite.user_id, 'global');
-      if (signOutError) {
-        console.error('[tenant_cancel] Session revocation failed:', signOutError);
-        return json({
-          error: 'Invitation cancelled and membership revoked, but session revocation failed',
-          invitationCancelled: true
-        }, 500);
-      }
-
-      const [{ count: otherMemberships, error: membershipCountError }, { data: activeAdmin, error: adminError }] =
-        await Promise.all([
-          supabase.from('user_tenants').select('id', { count: 'exact', head: true })
-            .eq('user_id', invite.user_id).eq('is_active', true),
-          supabase.from('admin_users').select('id').eq('id', invite.user_id).eq('is_active', true).maybeSingle()
-        ]);
-
-      if (membershipCountError || adminError) {
-        console.error('[tenant_cancel] Access-state verification failed:', membershipCountError || adminError);
-        return json({
-          error: 'Invitation cancelled and membership revoked, but account state could not be verified',
-          invitationCancelled: true
-        }, 500);
-      }
-
-      // Do not ban an established user who is active in another tenant or is an admin.
-      // This path handles the newly provisioned account when this invitation was its
-      // only authorization path.
-      if ((otherMemberships || 0) === 0 && !activeAdmin) {
-        const { error: banError } = await supabase.auth.admin.updateUserById(invite.user_id, {
-          ban_duration: '876000h'
-        });
-        if (banError) {
-          console.error('[tenant_cancel] Could not disable orphaned invited account:', banError);
-          return json({
-            error: 'Invitation cancelled and membership revoked, but the account could not be disabled',
-            invitationCancelled: true
-          }, 500);
-        }
-      }
-    }
-
-    await auditAdminAction({
-      caller,
-      action: 'tenant_invitation_cancelled',
-      details: { invitation_id: invite.id, tenant_id: invite.tenant_id, email: invite.email },
-      ip,
-      userAgent: ua
-    });
-    return json({ success: true });
-  }
-
   if (action === 'admin_resend') {
     if (!uuidRe.test(body?.inviteId || '')) return json({ error: 'Invalid invite id' }, 400);
     const { data: old } = await supabase.from('admin_invites').select('id, email, role, status').eq('id', body.inviteId).maybeSingle();
@@ -565,6 +486,158 @@ async function handleAdminDirectory(supabase: any, action: string, body: any, ca
   }
   await auditAdminAction({ caller, action: active ? 'admin_reactivated' : 'admin_deactivated', targetAdminId: targetId, details: {}, ip, userAgent: ua });
   return json({ success: true, admin: data });
+}
+
+/**
+ * Cancel a tenant invitation and revoke the membership provisioned for that exact
+ * invitation. Caller identity always comes from the verified JWT, never the body.
+ */
+async function handleTenantInvitationCancel(
+  supabase: any,
+  body: any,
+  caller: { userId: string; email: string },
+  req: Request
+): Promise<Response> {
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const inviteId = body?.inviteId;
+  if (!uuidRe.test(inviteId || '')) return json({ success: false, error: 'Invalid invite id' }, 400);
+
+  const { data: invite, error: inviteError } = await supabase
+    .from('user_invitations')
+    .select('id, email, tenant_id, user_id, status')
+    .eq('id', inviteId)
+    .maybeSingle();
+
+  if (inviteError) return json({ success: false, error: inviteError.message }, 500);
+  if (!invite) return json({ success: false, error: 'Invitation not found' }, 404);
+  if (!['pending', 'sent', 'clicked', 'cancelled'].includes(invite.status)) {
+    return json({ success: false, error: 'Invitation is no longer cancellable' }, 409);
+  }
+
+  // Match the same access policy used by sendUserInvite: platform admins, or an
+  // active owner/admin membership in the invitation's tenant.
+  const [{ data: adminUser, error: adminError }, { data: tenantMembership, error: tenantError }] =
+    await Promise.all([
+      supabase.from('admin_users').select('id, role, is_active')
+        .eq('id', caller.userId).eq('is_active', true).maybeSingle(),
+      supabase.from('user_tenants').select('id, role, is_active')
+        .eq('user_id', caller.userId).eq('tenant_id', invite.tenant_id)
+        .eq('is_active', true).maybeSingle()
+    ]);
+
+  if (adminError || tenantError) {
+    return json({ success: false, error: (adminError || tenantError).message }, 500);
+  }
+
+  const isPlatformAdmin = !!adminUser &&
+    ['super_admin', 'platform_admin'].includes(adminUser.role);
+  const isTenantInviter = !!tenantMembership &&
+    TENANT_INVITER_ROLES.includes(tenantMembership.role);
+
+  if (!isPlatformAdmin && !isTenantInviter) {
+    return json({ success: false, error: 'Not authorized to cancel invitations for this tenant' }, 403);
+  }
+
+  const now = new Date().toISOString();
+
+  // Make the token unusable first. Retrying a cancelled row is intentionally
+  // supported so a transient membership-revocation failure can be repaired.
+  if (invite.status !== 'cancelled') {
+    const { data: cancelled, error: cancelError } = await supabase
+      .from('user_invitations')
+      .update({ status: 'cancelled', updated_at: now })
+      .eq('id', invite.id)
+      .in('status', ['pending', 'sent', 'clicked'])
+      .select('id')
+      .maybeSingle();
+
+    if (cancelError) return json({ success: false, error: cancelError.message }, 500);
+    if (!cancelled) return json({ success: false, error: 'Invitation changed before it could be cancelled' }, 409);
+  }
+
+  if (invite.user_id) {
+    // The send flow tags its membership with this invitation ID. Never deactivate
+    // a separate pre-existing membership for the same user and tenant.
+    const { data: linkedMembership, error: lookupMembershipError } = await supabase
+      .from('user_tenants')
+      .select('id, is_active')
+      .eq('user_id', invite.user_id)
+      .eq('tenant_id', invite.tenant_id)
+      .eq('metadata->>invitation_id', invite.id)
+      .maybeSingle();
+
+    if (lookupMembershipError) {
+      return json({ success: false, error: 'Could not verify invitation membership: ' + lookupMembershipError.message }, 500);
+    }
+
+    if (linkedMembership?.is_active) {
+      const { data: revoked, error: revokeError } = await supabase
+        .from('user_tenants')
+        .update({ is_active: false, updated_at: now })
+        .eq('id', linkedMembership.id)
+        .eq('is_active', true)
+        .select('id')
+        .maybeSingle();
+
+      if (revokeError || !revoked) {
+        return json({
+          success: false,
+          error: revokeError?.message || 'Could not revoke the membership created for this invitation',
+          invitationCancelled: true
+        }, 500);
+      }
+    }
+
+    const [{ count: activeMemberships, error: membershipCountError }, { data: activeAdmin, error: activeAdminError }] =
+      await Promise.all([
+        supabase.from('user_tenants').select('id', { count: 'exact', head: true })
+          .eq('user_id', invite.user_id).eq('is_active', true),
+        supabase.from('admin_users').select('id')
+          .eq('id', invite.user_id).eq('is_active', true).maybeSingle()
+      ]);
+
+    if (membershipCountError || activeAdminError) {
+      return json({
+        success: false,
+        error: 'Membership revoked, but the remaining account access could not be verified',
+        invitationCancelled: true
+      }, 500);
+    }
+
+    // This invitation creates a fresh auth account. Disable it only when this
+    // invitation was its sole authorization path; preserve accounts with other roles.
+    if ((activeMemberships || 0) === 0 && !activeAdmin) {
+      const { error: banError } = await supabase.auth.admin.updateUserById(invite.user_id, {
+        ban_duration: '876000h'
+      });
+      if (banError) {
+        return json({
+          success: false,
+          error: 'Membership revoked, but the unassigned invited account could not be disabled: ' + banError.message,
+          invitationCancelled: true
+        }, 500);
+      }
+
+      const { error: signOutError } = await supabase.auth.admin.signOut(invite.user_id, 'global');
+      if (signOutError) {
+        return json({
+          success: false,
+          error: 'Membership revoked and account disabled, but session revocation failed: ' + signOutError.message,
+          invitationCancelled: true
+        }, 500);
+      }
+    }
+  }
+
+  await auditAdminAction({
+    caller,
+    action: 'tenant_invitation_cancelled',
+    details: { invitation_id: invite.id, tenant_id: invite.tenant_id, email: invite.email },
+    ip: req.headers.get('x-forwarded-for'),
+    userAgent: req.headers.get('user-agent')
+  });
+
+  return json({ success: true });
 }
 
 // Handle direct validation requests (replacement for validate-user-invitation function)
@@ -1021,22 +1094,70 @@ async function sendUserInvite(supabase: any, body: any): Promise<Response> {
     });
   }
 
+  // Mark the invitation sent and link the provisioned account before issuing the
+  // recovery URL. The status predicate prevents a concurrent cancellation from
+  // being overwritten by this send operation.
+  const sentAt = new Date().toISOString();
+  const { data: markedSent, error: markSentError } = await supabase
+    .from('user_invitations')
+    .update({
+      user_id: created.user.id,
+      status: 'sent',
+      sent_at: sentAt,
+      updated_at: sentAt,
+      metadata: { ...invitationData.metadata, email_sent: false }
+    })
+    .eq('id', invitation.id)
+    .eq('status', 'pending')
+    .select('id')
+    .maybeSingle();
+
+  if (markSentError || !markedSent) {
+    // Cancellation won the race. Remove the provisional membership and disable
+    // the random-password account before returning; no recovery email is sent.
+    const { error: cleanupMembershipError } = await supabase
+      .from('user_tenants')
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq('user_id', created.user.id)
+      .eq('tenant_id', tenantId)
+      .eq('metadata->>invitation_id', invitation.id);
+    if (cleanupMembershipError) {
+      console.error('[sendUserInvite] Failed to clean up cancelled invitation membership:', cleanupMembershipError);
+    }
+
+    const { error: banError } = await supabase.auth.admin.updateUserById(created.user.id, {
+      ban_duration: '876000h'
+    });
+    if (banError) console.error('[sendUserInvite] Failed to disable cancelled invitation account:', banError);
+    const { error: signOutError } = await supabase.auth.admin.signOut(created.user.id, 'global');
+    if (signOutError) console.error('[sendUserInvite] Failed to revoke cancelled invitation sessions:', signOutError);
+
+    await closeInvitation(markSentError?.message || 'Invitation cancelled while it was being provisioned');
+    return json({
+      success: false,
+      error: 'Invitation was cancelled before it could be activated'
+    }, 409);
+  }
+
   // 3. Set-password link, sent with the existing user_invite template.
   const emailSent = await sendTenantInviteEmail(supabase, {
     email: normalizedEmail, tenantId, role, firstName,
     tenantName: tenantName || tenantData.name, inviterName,
   });
 
-  await supabase
+  // Do not touch the status here: a tenant admin may have cancelled the
+  // invitation while the mail provider was processing the request.
+  const { error: emailStatusError } = await supabase
     .from('user_invitations')
     .update({
-      user_id: created.user.id,
-      status: 'sent',
-      sent_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       metadata: { ...invitationData.metadata, email_sent: emailSent }
     })
-    .eq('id', invitation.id);
+    .eq('id', invitation.id)
+    .eq('status', 'sent');
+  if (emailStatusError) {
+    console.error('[sendUserInvite] Could not record invitation email status:', emailStatusError);
+  }
 
   return new Response(JSON.stringify({
     success: true,
